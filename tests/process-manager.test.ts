@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { ServiceDefinition } from '../src/server/core/types.js';
-import { ProcessManager } from '../src/server/process/process-manager.js';
+import {
+  ProcessManager,
+  extractPortFromLogLine,
+} from '../src/server/process/process-manager.js';
 
 function createNodeEchoService(id: string, script: string): ServiceDefinition {
   return {
@@ -83,6 +86,29 @@ describe('ProcessManager', () => {
     const logs = manager.getLogsSince(0, service.id);
     expect(logs.some((entry) => entry.line === '[Nest] +0ms')).toBe(true);
     expect(logs.every((entry) => !entry.line.includes('\u001b'))).toBe(true);
+
+    await manager.stopAll();
+  });
+
+  it('detects runtime port from stdout logs without false positives on DB lines', async () => {
+    expect(extractPortFromLogLine('Application is running on: http://localhost:4105')).toBe(4105);
+    expect(extractPortFromLogLine('Server listening on port 3000')).toBe(3000);
+    expect(extractPortFromLogLine('Connected to mysql on port 3306')).toBeUndefined();
+
+    const service = createNodeEchoService(
+      'autoport',
+      'console.log("API ready at http://127.0.0.1:4199");',
+    );
+    const manager = new ProcessManager([service], { stopGraceMs: 1000 });
+    const started = manager.start(service.id);
+    expect(started.ok).toBe(true);
+
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    const snapshot = manager.getSnapshot(service.id);
+    expect(snapshot.ok).toBe(true);
+    if (snapshot.ok) {
+      expect(snapshot.value.detectedPort).toBe(4199);
+    }
 
     await manager.stopAll();
   });

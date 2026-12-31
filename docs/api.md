@@ -36,6 +36,35 @@ Detiene el árbol de procesos del servicio (`taskkill /T` en Windows, grupo `-pi
 ### `POST /api/services/:id/restart`
 Detiene el servicio si está activo y lo vuelve a arrancar.
 
+### `GET /api/services/:id/openapi`
+Busca y normaliza el esquema OpenAPI/Swagger de un servicio en loopback.
+
+Parámetros opcionales:
+- `url`: ruta relativa (p. ej. `/api/docs-json`) o URL `http://127.0.0.1:<puerto>/...` manual. Sin este parámetro, sondea en paralelo `/openapi.json`, `/docs-json`, `/api-json`, `/api/docs-json`, `/api/openapi.json`, `/api/api-json`, `/api/v1/docs-json`, `/api/v1/openapi.json`, `/swagger-json`, `/api/swagger-json`, `/v3/api-docs` y `/swagger/v1/swagger.json` sobre el puerto detectado del servicio.
+
+- `200 OK`: `{ "specUrl": string, "baseUrl": string, "title": string, "version": string, "endpoints": OpenApiEndpointSummary[] }`
+- `400 Bad Request`: identificador inválido, sin puerto detectado o URL fuera de loopback
+- `404 Not Found`: servicio inexistente o esquema no encontrado
+
+### `POST /api/services/:id/openapi/request`
+Ejecuta una petición HTTP de prueba desde el servidor hacia loopback (`127.0.0.1` / `localhost` / `::1`) para evitar CORS y bloquear cualquier host externo.
+
+Cuerpo JSON:
+```json
+{
+  "baseUrl": "http://127.0.0.1:3000",
+  "method": "GET",
+  "path": "/health",
+  "headers": {},
+  "body": ""
+}
+```
+
+- `200 OK`: `{ "url": string, "method": string, "status": number, "statusText": string, "durationMs": number, "contentType": string, "body": string, "truncated": boolean }`
+- `400 Bad Request`: payload inválido o destino fuera de loopback
+- `404 Not Found`: el servicio no existe
+- `502 Bad Gateway`: el servicio destino no respondió
+
 ### `GET /api/fs/list`
 Lista subcarpetas accesibles para el selector de carpetas de la interfaz local.
 

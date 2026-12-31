@@ -60,7 +60,7 @@ export function App() {
             width={20}
             height={20}
           />
-          <h1>harnex</h1>
+          <h1>Harnex</h1>
           <button
             type="button"
             className="workspace-picker-btn"

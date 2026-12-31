@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { EndpointTester } from '../endpoints/EndpointTester';
 import type { LogEntry, LogStream, ServiceSnapshot } from '../../shared/types';
 import type { LogsByService } from './useLogStream';
 
@@ -25,9 +26,14 @@ export function LogViewer({
   const [streamFilter, setStreamFilter] = useState<'all' | LogStream>('all');
   const [query, setQuery] = useState<string>('');
   const [autoScroll, setAutoScroll] = useState<boolean>(true);
+  const [viewMode, setViewMode] = useState<'logs' | 'endpoints'>('logs');
   const viewerRef = useRef<HTMLDivElement | null>(null);
 
   const activeServiceId = selectedServiceId;
+  const activeService = useMemo(
+    () => services.find((service) => service.id === activeServiceId) ?? null,
+    [services, activeServiceId],
+  );
   const activeLogs: readonly LogEntry[] = activeServiceId
     ? (logsByService[activeServiceId] ?? [])
     : [];
@@ -80,61 +86,89 @@ export function LogViewer({
       </div>
 
       <div className="logs-toolbar">
-        <select
-          className="select"
-          aria-label="Filter by stream"
-          value={streamFilter}
-          onChange={(event) => setStreamFilter(event.target.value as 'all' | LogStream)}
-        >
-          <option value="all">All streams</option>
-          <option value="stdout">stdout</option>
-          <option value="stderr">stderr</option>
-          <option value="system">system</option>
-        </select>
+        <div className="view-mode-toggle" role="group" aria-label="Vista del servicio">
+          <button
+            type="button"
+            className={`btn${viewMode === 'logs' ? ' btn-primary' : ''}`}
+            onClick={() => setViewMode('logs')}
+          >
+            Logs
+          </button>
+          <button
+            type="button"
+            className={`btn${viewMode === 'endpoints' ? ' btn-primary' : ''}`}
+            onClick={() => setViewMode('endpoints')}
+          >
+            Endpoints
+          </button>
+        </div>
 
-        <input
-          type="search"
-          className="input input-search"
-          placeholder="Filter logs..."
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
+        {viewMode === 'logs' ? (
+          <>
+            <select
+              className="select"
+              aria-label="Filter by stream"
+              value={streamFilter}
+              onChange={(event) => setStreamFilter(event.target.value as 'all' | LogStream)}
+            >
+              <option value="all">All streams</option>
+              <option value="stdout">stdout</option>
+              <option value="stderr">stderr</option>
+              <option value="system">system</option>
+            </select>
+
+            <input
+              type="search"
+              className="input input-search"
+              placeholder="Filter logs..."
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+
+            <button
+              type="button"
+              className={`btn${autoScroll ? ' btn-primary' : ''}`}
+              onClick={() => setAutoScroll((prev) => !prev)}
+            >
+              Auto-scroll
+            </button>
+
+            <button
+              type="button"
+              className="btn"
+              disabled={!activeServiceId || activeLogs.length === 0}
+              onClick={() => onClear(activeServiceId)}
+            >
+              Clear
+            </button>
+          </>
+        ) : null}
+      </div>
+
+      {viewMode === 'endpoints' ? (
+        <EndpointTester
+          service={activeService}
+          onOpenLogs={() => setViewMode('logs')}
         />
-
-        <button
-          type="button"
-          className={`btn${autoScroll ? ' btn-primary' : ''}`}
-          onClick={() => setAutoScroll((prev) => !prev)}
-        >
-          Auto-scroll
-        </button>
-
-        <button
-          type="button"
-          className="btn"
-          disabled={!activeServiceId || activeLogs.length === 0}
-          onClick={() => onClear(activeServiceId)}
-        >
-          Clear
-        </button>
-      </div>
-
-      <div ref={viewerRef} className="logs-viewer" role="tabpanel">
-        {!activeServiceId ? (
-          <div className="empty-state">Select a service tab to view its logs.</div>
-        ) : filteredLogs.length === 0 ? (
-          <div className="empty-state">No log lines match the current filters.</div>
-        ) : (
-          filteredLogs.map((entry) => (
-            <div key={entry.id} className="log-line">
-              <span className="log-time">{formatTime(entry.timestamp)}</span>
-              <span className={`log-stream log-stream-${entry.stream}`}>
-                {entry.stream}
-              </span>
-              <span className="log-text">{entry.line}</span>
-            </div>
-          ))
-        )}
-      </div>
+      ) : (
+        <div ref={viewerRef} className="logs-viewer" role="tabpanel">
+          {!activeServiceId ? (
+            <div className="empty-state">Select a service tab to view its logs.</div>
+          ) : filteredLogs.length === 0 ? (
+            <div className="empty-state">No log lines match the current filters.</div>
+          ) : (
+            filteredLogs.map((entry) => (
+              <div key={entry.id} className="log-line">
+                <span className="log-time">{formatTime(entry.timestamp)}</span>
+                <span className={`log-stream log-stream-${entry.stream}`}>
+                  {entry.stream}
+                </span>
+                <span className="log-text">{entry.line}</span>
+              </div>
+            ))
+          )}
+        </div>
+      )}
     </section>
   );
 }

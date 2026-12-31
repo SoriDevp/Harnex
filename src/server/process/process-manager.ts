@@ -17,6 +17,7 @@ import {
 } from '../core/types.js';
 import { evaluateServiceHealth } from '../probe/health-probe.js';
 import { getRunningComposeServices, stopComposeService } from '../probe/compose-probe.js';
+import { findListeningPortForProcessTree } from '../probe/process-port-probe.js';
 import { killProcessTree } from './tree-killer.js';
 
 export interface ProcessManagerOptions {
@@ -31,14 +32,29 @@ interface ManagedService {
   health: HealthStatus;
   child: ChildProcess | null;
   externalRunning: boolean;
+  detectedPort: number | null;
 }
 
 const DEFAULT_LOG_CAPACITY = 2000;
 const DEFAULT_STOP_GRACE_MS = 2500;
 const ANSI_ESCAPE_PATTERN = /\u001b(?:\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\[[0-?]*[ -/]*[@-~])/g;
+const LOG_URL_PORT_PATTERN = /https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):(\d{2,5})\b/i;
+const LOG_LISTEN_PORT_PATTERN =
+  /\b(?:listening|running|started|ready|serving)\s+(?:on|at)\s+(?:https?:\/\/[^\s:]+:|port\s+|:\s*)(\d{2,5})\b/i;
 
 function stripAnsi(input: string): string {
   return input.replace(ANSI_ESCAPE_PATTERN, '');
+}
+
+export function extractPortFromLogLine(line: string): number | undefined {
+  const urlMatch = LOG_URL_PORT_PATTERN.exec(line);
+  const listenMatch = urlMatch ?? LOG_LISTEN_PORT_PATTERN.exec(line);
+  const raw = listenMatch?.[1];
+  if (!raw) {
+    return undefined;
+  }
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isInteger(parsed) && parsed >= 80 && parsed <= 65535 ? parsed : undefined;
 }
 
 export class ProcessManager extends EventEmitter {
@@ -63,6 +79,7 @@ export class ProcessManager extends EventEmitter {
         health: HEALTH_STATUS.UNKNOWN,
         child: null,
         externalRunning: false,
+        detectedPort: definition.detectedPort ?? null,
       });
     }
   }
@@ -128,6 +145,17 @@ export class ProcessManager extends EventEmitter {
 
     await Promise.all(
       Array.from(this.services.values(), async (entry) => {
+        if (
+          entry.definition.kind === 'node' &&
+          entry.detectedPort === null &&
+          entry.child?.pid !== undefined
+        ) {
+          const foundPort = await findListeningPortForProcessTree(entry.child.pid);
+          if (foundPort !== undefined && entry.detectedPort === null) {
+            entry.detectedPort = foundPort;
+            this.emitStateChange(entry);
+          }
+        }
         const effectiveStatus = entry.externalRunning
           ? SERVICE_STATUS.RUNNING
           : entry.state.status;
@@ -312,6 +340,7 @@ export class ProcessManager extends EventEmitter {
         health: HEALTH_STATUS.UNKNOWN,
         child: null,
         externalRunning: false,
+        detectedPort: definition.detectedPort ?? null,
       });
     }
     return this.getSnapshots();
@@ -342,6 +371,17 @@ export class ProcessManager extends EventEmitter {
     };
     entry.logs.push(logEntry);
     this.emit('log', logEntry);
+
+    if (
+      entry.detectedPort === null &&
+      (stream === LOG_STREAM.STDOUT || stream === LOG_STREAM.STDERR)
+    ) {
+      const detected = extractPortFromLogLine(line);
+      if (detected !== undefined) {
+        entry.detectedPort = detected;
+        this.emitStateChange(entry);
+      }
+    }
   }
 
   private emitStateChange(entry: ManagedService): void {
@@ -376,7 +416,7 @@ export class ProcessManager extends EventEmitter {
           ? state.exitCode
           : null,
       errorMessage: state.status === SERVICE_STATUS.ERRORED ? state.message : null,
-      detectedPort: definition.detectedPort ?? null,
+      detectedPort: entry.detectedPort,
       healthUrl: definition.healthUrl ?? null,
       health,
     };
