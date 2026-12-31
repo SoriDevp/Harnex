@@ -47,6 +47,10 @@ pnpm run build
 node dist/cli/index.js examples/sample-workspace --no-open
 ```
 
+También puedes usar el lanzador incluido (compila automáticamente si falta `dist/` y abre el navegador):
+- **Windows:** doble clic en `harnex.cmd` (o `.\harnex.cmd <ruta>`).
+- **Linux / macOS:** `./harnex.sh <ruta>` (tras `chmod +x harnex.sh`).
+
 Abre la URL que imprime la terminal (por defecto `http://127.0.0.1:4321`).
 
 ## Uso de la CLI

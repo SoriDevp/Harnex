@@ -1,5 +1,11 @@
 import { z } from 'zod';
-import type { DirectoryListing, ServiceSnapshot } from './types';
+import type {
+  DirectoryListing,
+  HttpMethod,
+  OpenApiSpecSummary,
+  ProxyResponsePayload,
+  ServiceSnapshot,
+} from './types';
 
 const ServiceSnapshotSchema = z.object({
   id: z.string(),
@@ -88,6 +94,84 @@ export async function fetchDirectory(
   }
   const raw: unknown = await response.json();
   return DirectoryListingSchema.parse(raw);
+}
+
+const OpenApiParameterSchema = z.object({
+  name: z.string(),
+  in: z.enum(['path', 'query', 'header']),
+  required: z.boolean(),
+});
+
+const OpenApiEndpointSchema = z.object({
+  method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']),
+  path: z.string(),
+  summary: z.string(),
+  parameters: z.array(OpenApiParameterSchema),
+});
+
+const OpenApiSpecSchema = z.object({
+  specUrl: z.string(),
+  baseUrl: z.string(),
+  title: z.string(),
+  version: z.string(),
+  endpoints: z.array(OpenApiEndpointSchema),
+});
+
+const ProxyResponseSchema = z.object({
+  url: z.string(),
+  method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']),
+  status: z.number(),
+  statusText: z.string(),
+  durationMs: z.number(),
+  contentType: z.string(),
+  body: z.string(),
+  truncated: z.boolean(),
+});
+
+export async function fetchOpenApiSpec(
+  serviceId: string,
+  customUrl?: string,
+): Promise<OpenApiSpecSummary> {
+  const params = new URLSearchParams();
+  if (customUrl && customUrl.trim().length > 0) {
+    params.set('url', customUrl.trim());
+  }
+  const query = params.toString();
+  const response = await fetch(
+    `/api/services/${encodeURIComponent(serviceId)}/openapi${query ? `?${query}` : ''}`,
+  );
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(body?.error ?? `Failed to load OpenAPI spec (${response.status})`);
+  }
+  const raw: unknown = await response.json();
+  return OpenApiSpecSchema.parse(raw);
+}
+
+export async function sendOpenApiRequest(
+  serviceId: string,
+  payload: {
+    baseUrl: string;
+    method: HttpMethod;
+    path: string;
+    headers?: Record<string, string>;
+    body?: string;
+  },
+): Promise<ProxyResponsePayload> {
+  const response = await fetch(
+    `/api/services/${encodeURIComponent(serviceId)}/openapi/request`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+  );
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(body?.error ?? `Request failed (${response.status})`);
+  }
+  const raw: unknown = await response.json();
+  return ProxyResponseSchema.parse(raw);
 }
 
 export async function selectWorkspace(targetPath: string): Promise<ServicesPayload> {

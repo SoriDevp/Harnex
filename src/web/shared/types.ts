@@ -46,3 +46,37 @@ export interface WorkspacePayload {
   readonly workspaceDir: string;
   readonly services: readonly ServiceSnapshot[];
 }
+
+export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+
+export interface OpenApiParameterSummary {
+  readonly name: string;
+  readonly in: 'path' | 'query' | 'header';
+  readonly required: boolean;
+}
+
+export interface OpenApiEndpointSummary {
+  readonly method: HttpMethod;
+  readonly path: string;
+  readonly summary: string;
+  readonly parameters: readonly OpenApiParameterSummary[];
+}
+
+export interface OpenApiSpecSummary {
+  readonly specUrl: string;
+  readonly baseUrl: string;
+  readonly title: string;
+  readonly version: string;
+  readonly endpoints: readonly OpenApiEndpointSummary[];
+}
+
+export interface ProxyResponsePayload {
+  readonly url: string;
+  readonly method: HttpMethod;
+  readonly status: number;
+  readonly statusText: string;
+  readonly durationMs: number;
+  readonly contentType: string;
+  readonly body: string;
+  readonly truncated: boolean;
+}

@@ -30,3 +30,15 @@ export const FsListQuerySchema = z.object({
 export const WorkspaceSelectSchema = z.object({
   path: z.string().trim().min(1).max(1024),
 });
+
+export const OpenApiSpecQuerySchema = z.object({
+  url: z.string().trim().max(512).optional(),
+});
+
+export const OpenApiProxyRequestSchema = z.object({
+  baseUrl: z.string().trim().min(1).max(256),
+  method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']),
+  path: z.string().trim().min(1).max(2048),
+  headers: z.record(z.string(), z.string()).optional(),
+  body: z.string().max(128 * 1024).optional(),
+});

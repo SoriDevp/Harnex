@@ -6,8 +6,15 @@ import { discoverServices } from '../discovery/scanner.js';
 import type { ProcessManager } from '../process/process-manager.js';
 import { listDirectory, validateWorkspaceDir } from '../workspace/fs-browser.js';
 import {
+  discoverOpenApiSpec,
+  extractEndpointsFromLogs,
+  proxyLoopbackRequest,
+} from '../openapi/openapi-client.js';
+import {
   FsListQuerySchema,
   LogStreamQuerySchema,
+  OpenApiProxyRequestSchema,
+  OpenApiSpecQuerySchema,
   ServiceIdParamSchema,
   WorkspaceSelectSchema,
 } from './schemas.js';
@@ -236,6 +243,84 @@ export async function createAppServer(options: ServerOptions): Promise<RunningSe
         currentWorkspaceDir = nextDir;
         broadcastWorkspace(currentWorkspaceDir, services);
         sendJson(res, 200, { workspaceDir: currentWorkspaceDir, services });
+        return;
+      }
+
+      const openapiMatch = /^\/api\/services\/([^/]+)\/openapi$/.exec(pathname);
+      if (method === 'GET' && openapiMatch?.[1]) {
+        const idResult = ServiceIdParamSchema.safeParse(decodeURIComponent(openapiMatch[1]));
+        if (!idResult.success) {
+          sendJson(res, 400, { error: 'Invalid service id' });
+          return;
+        }
+        const snapshotResult = manager.getSnapshot(idResult.data);
+        if (!snapshotResult.ok) {
+          sendJson(res, 404, { error: snapshotResult.error.message, code: snapshotResult.error.code });
+          return;
+        }
+        const queryResult = OpenApiSpecQuerySchema.safeParse({
+          url: parsedUrl.searchParams.get('url') ?? undefined,
+        });
+        if (!queryResult.success) {
+          sendJson(res, 400, { error: 'Invalid OpenAPI query parameters' });
+          return;
+        }
+        const result = await discoverOpenApiSpec(
+          snapshotResult.value.detectedPort,
+          queryResult.data.url,
+        );
+        if (!result.ok) {
+          if (!queryResult.data.url) {
+            const logLines = manager.getLogsSince(0, idResult.data).map((entry) => entry.line);
+            const fallback = extractEndpointsFromLogs(snapshotResult.value.detectedPort, logLines);
+            if (fallback) {
+              sendJson(res, 200, fallback);
+              return;
+            }
+          }
+          sendJson(res, result.error.code === 'INVALID_MANIFEST' ? 400 : 404, {
+            error: result.error.message,
+            code: result.error.code,
+          });
+          return;
+        }
+        sendJson(res, 200, result.value);
+        return;
+      }
+
+      const openapiReqMatch = /^\/api\/services\/([^/]+)\/openapi\/request$/.exec(pathname);
+      if (method === 'POST' && openapiReqMatch?.[1]) {
+        const idResult = ServiceIdParamSchema.safeParse(decodeURIComponent(openapiReqMatch[1]));
+        if (!idResult.success) {
+          sendJson(res, 400, { error: 'Invalid service id' });
+          return;
+        }
+        const snapshotResult = manager.getSnapshot(idResult.data);
+        if (!snapshotResult.ok) {
+          sendJson(res, 404, { error: snapshotResult.error.message, code: snapshotResult.error.code });
+          return;
+        }
+        let rawBody: unknown;
+        try {
+          rawBody = await readJsonBody(req);
+        } catch {
+          sendJson(res, 400, { error: 'Invalid JSON request body' });
+          return;
+        }
+        const bodyResult = OpenApiProxyRequestSchema.safeParse(rawBody);
+        if (!bodyResult.success) {
+          sendJson(res, 400, { error: 'Invalid proxy request payload' });
+          return;
+        }
+        const result = await proxyLoopbackRequest(bodyResult.data);
+        if (!result.ok) {
+          sendJson(res, result.error.code === 'INVALID_MANIFEST' ? 400 : 502, {
+            error: result.error.message,
+            code: result.error.code,
+          });
+          return;
+        }
+        sendJson(res, 200, result.value);
         return;
       }
 
