@@ -57,7 +57,9 @@ export function ServiceList({
                 >
                   {service.name}
                 </button>
-                <span className={`badge ${service.status}`}>{service.status}</span>
+                <span className={`badge ${service.status}`}>
+                  {service.external ? 'running (external)' : service.status}
+                </span>
               </div>
 
               <div className="service-meta">

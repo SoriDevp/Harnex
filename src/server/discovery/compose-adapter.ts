@@ -5,11 +5,24 @@ import { z } from 'zod';
 import { SERVICE_KIND, type ServiceDefinition } from '../core/types.js';
 import type { ServiceAdapter } from './adapter.js';
 
+const ComposePortEntrySchema = z.union([
+  z.string(),
+  z.number(),
+  z
+    .object({
+      published: z.union([z.string(), z.number()]).optional(),
+      target: z.number().optional(),
+    })
+    .passthrough(),
+]);
+
+type ComposePortEntry = z.infer<typeof ComposePortEntrySchema>;
+
 const ComposeServiceSchema = z
   .object({
     image: z.string().optional(),
     build: z.unknown().optional(),
-    ports: z.array(z.union([z.string(), z.number()])).optional(),
+    ports: z.array(ComposePortEntrySchema).optional(),
   })
   .passthrough();
 
@@ -26,19 +39,45 @@ const COMPOSE_FILENAMES = [
   'compose.yaml',
 ] as const;
 
-export function extractComposeHostPort(ports: readonly (string | number)[] | undefined): number | undefined {
+function parsePortValue(rawValue: string | number | undefined): number | undefined {
+  if (rawValue === undefined) {
+    return undefined;
+  }
+  const text = String(rawValue).trim();
+  const envDefaultMatch = /^\$\{[^}:]+:?-(\d{2,5})\}$/.exec(text);
+  const candidate = envDefaultMatch?.[1] ?? text;
+  if (!/^\d{2,5}$/.test(candidate)) {
+    return undefined;
+  }
+  const parsed = Number.parseInt(candidate, 10);
+  return Number.isInteger(parsed) && parsed > 0 && parsed <= 65535 ? parsed : undefined;
+}
+
+export function extractComposeHostPort(
+  ports: readonly ComposePortEntry[] | undefined,
+): number | undefined {
   if (!ports || ports.length === 0) {
     return undefined;
   }
   for (const entry of ports) {
+    if (typeof entry === 'object' && entry !== null) {
+      const fromLong = parsePortValue(entry.published);
+      if (fromLong !== undefined) {
+        return fromLong;
+      }
+      continue;
+    }
     const raw = String(entry).trim();
     const withoutProto = raw.split('/')[0] ?? raw;
     const segments = withoutProto.split(':');
     const hostCandidate =
-      segments.length >= 2 ? segments[segments.length - 2] : segments[0];
+      segments.length >= 2 ? segments.slice(0, -1).join(':') : segments[0];
     if (hostCandidate) {
-      const parsed = Number.parseInt(hostCandidate, 10);
-      if (Number.isInteger(parsed) && parsed > 0 && parsed <= 65535) {
+      const lastPart = hostCandidate.split('}').pop() === ''
+        ? hostCandidate
+        : (hostCandidate.includes('${') ? hostCandidate : hostCandidate.split(':').pop());
+      const parsed = parsePortValue(lastPart);
+      if (parsed !== undefined) {
         return parsed;
       }
     }

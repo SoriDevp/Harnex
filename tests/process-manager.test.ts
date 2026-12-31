@@ -68,4 +68,22 @@ describe('ProcessManager', () => {
 
     await manager.stopAll();
   });
+
+  it('strips ANSI escape sequences from process output', async () => {
+    const service = createNodeEchoService(
+      'ansi',
+      'console.log("\\x1b[32m[Nest]\\x1b[39m \\x1b[38;5;3m+0ms\\x1b[39m");',
+    );
+    const manager = new ProcessManager([service], { stopGraceMs: 1000 });
+
+    const started = manager.start(service.id);
+    expect(started.ok).toBe(true);
+
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    const logs = manager.getLogsSince(0, service.id);
+    expect(logs.some((entry) => entry.line === '[Nest] +0ms')).toBe(true);
+    expect(logs.every((entry) => !entry.line.includes('\u001b'))).toBe(true);
+
+    await manager.stopAll();
+  });
 });

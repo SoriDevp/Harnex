@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   extractPortHint,
+  isAggregateScript,
   isLongRunningScript,
 } from '../src/server/discovery/package-json-adapter.js';
 import { extractComposeHostPort } from '../src/server/discovery/compose-adapter.js';
@@ -46,7 +47,24 @@ describe('discovery helpers', () => {
   it('extracts host port from docker compose port entries', () => {
     expect(extractComposeHostPort(['6379:6379'])).toBe(6379);
     expect(extractComposeHostPort(['127.0.0.1:5433:5432/tcp'])).toBe(5433);
+    expect(extractComposeHostPort(['${MYSQL_PORT:-3306}:3306'])).toBe(3306);
+    expect(extractComposeHostPort([{ target: 3306, published: 3307 }])).toBe(3307);
     expect(extractComposeHostPort(undefined)).toBeUndefined();
+  });
+
+  it('detects aggregate scripts only when scoped siblings and aggregator commands exist', () => {
+    const monorepoScripts = ['dev', 'dev:api', 'dev:web'];
+    expect(
+      isAggregateScript('dev', 'concurrently "pnpm dev:api" "pnpm dev:web"', monorepoScripts),
+    ).toBe(true);
+    expect(
+      isAggregateScript('dev', 'pnpm run dev:api & pnpm run dev:web', monorepoScripts),
+    ).toBe(true);
+    expect(isAggregateScript('dev', 'turbo run dev', monorepoScripts)).toBe(true);
+    expect(isAggregateScript('dev', 'pnpm -r --parallel dev', monorepoScripts)).toBe(true);
+    expect(isAggregateScript('dev', 'node server.js', monorepoScripts)).toBe(false);
+    expect(isAggregateScript('dev', 'vite', ['dev', 'build'])).toBe(false);
+    expect(isAggregateScript('dev:api', 'concurrently "a" "b"', monorepoScripts)).toBe(false);
   });
 });
 

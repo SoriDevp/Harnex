@@ -16,6 +16,7 @@ import {
   type ServiceSnapshot,
 } from '../core/types.js';
 import { evaluateServiceHealth } from '../probe/health-probe.js';
+import { getRunningComposeServices, stopComposeService } from '../probe/compose-probe.js';
 import { killProcessTree } from './tree-killer.js';
 
 export interface ProcessManagerOptions {
@@ -29,10 +30,16 @@ interface ManagedService {
   state: ServiceRuntimeState;
   health: HealthStatus;
   child: ChildProcess | null;
+  externalRunning: boolean;
 }
 
 const DEFAULT_LOG_CAPACITY = 2000;
 const DEFAULT_STOP_GRACE_MS = 2500;
+const ANSI_ESCAPE_PATTERN = /\u001b(?:\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\[[0-?]*[ -/]*[@-~])/g;
+
+function stripAnsi(input: string): string {
+  return input.replace(ANSI_ESCAPE_PATTERN, '');
+}
 
 export class ProcessManager extends EventEmitter {
   private readonly services = new Map<string, ManagedService>();
@@ -55,6 +62,7 @@ export class ProcessManager extends EventEmitter {
         state: { status: SERVICE_STATUS.STOPPED, exitCode: null },
         health: HEALTH_STATUS.UNKNOWN,
         child: null,
+        externalRunning: false,
       });
     }
   }
@@ -84,9 +92,50 @@ export class ProcessManager extends EventEmitter {
   }
 
   async refreshHealth(): Promise<void> {
+    const composeGroups = new Map<string, { cwd: string; sourceFile: string; entries: ManagedService[] }>();
+    for (const entry of this.services.values()) {
+      if (entry.definition.kind === 'compose') {
+        const key = `${entry.definition.command.cwd}::${entry.definition.sourceFile}`;
+        const existing = composeGroups.get(key);
+        if (existing) {
+          existing.entries.push(entry);
+        } else {
+          composeGroups.set(key, {
+            cwd: entry.definition.command.cwd,
+            sourceFile: entry.definition.sourceFile,
+            entries: [entry],
+          });
+        }
+      }
+    }
+
+    await Promise.all(
+      Array.from(composeGroups.values(), async (group) => {
+        const runningSet = await getRunningComposeServices(group.cwd, group.sourceFile);
+        for (const entry of group.entries) {
+          const composeServiceName = entry.definition.command.args[entry.definition.command.args.length - 1];
+          const isRunningExternally =
+            entry.child === null &&
+            composeServiceName !== undefined &&
+            runningSet.has(composeServiceName);
+          if (entry.externalRunning !== isRunningExternally) {
+            entry.externalRunning = isRunningExternally;
+            this.emitStateChange(entry);
+          }
+        }
+      }),
+    );
+
     await Promise.all(
       Array.from(this.services.values(), async (entry) => {
-        entry.health = await evaluateServiceHealth(entry.definition, entry.state.status);
+        const effectiveStatus = entry.externalRunning
+          ? SERVICE_STATUS.RUNNING
+          : entry.state.status;
+        const nextHealth = await evaluateServiceHealth(entry.definition, effectiveStatus);
+        if (entry.health !== nextHealth) {
+          entry.health = nextHealth;
+          this.emitStateChange(entry);
+        }
       }),
     );
   }
@@ -112,7 +161,7 @@ export class ProcessManager extends EventEmitter {
         detached: process.platform !== 'win32',
         windowsHide: true,
         shell: useShell,
-        env: { ...process.env, FORCE_COLOR: '0' },
+        env: { ...process.env, FORCE_COLOR: '0', NO_COLOR: '1' },
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -183,6 +232,33 @@ export class ProcessManager extends EventEmitter {
     }
     const child = entry.child;
     if (child === null || child.pid === undefined) {
+      if (entry.definition.kind === 'compose' && entry.externalRunning) {
+        const composeServiceName =
+          entry.definition.command.args[entry.definition.command.args.length - 1];
+        if (composeServiceName) {
+          this.appendLog(
+            entry,
+            LOG_STREAM.SYSTEM,
+            `Stopping external compose service "${composeServiceName}"...`,
+          );
+          const stopped = await stopComposeService(
+            entry.definition.command.cwd,
+            entry.definition.sourceFile,
+            composeServiceName,
+          );
+          if (!stopped) {
+            return err({
+              code: 'STOP_FAILED',
+              message: `Failed to stop compose service: ${composeServiceName}`,
+            });
+          }
+          entry.externalRunning = false;
+          entry.health = HEALTH_STATUS.UNKNOWN;
+          this.appendLog(entry, LOG_STREAM.SYSTEM, `Stopped external compose service`);
+          this.emitStateChange(entry);
+          return ok(this.toSnapshot(entry));
+        }
+      }
       return err({ code: 'NOT_RUNNING', message: `Service is not running: ${entry.definition.name}` });
     }
 
@@ -235,6 +311,7 @@ export class ProcessManager extends EventEmitter {
         state: { status: SERVICE_STATUS.STOPPED, exitCode: null },
         health: HEALTH_STATUS.UNKNOWN,
         child: null,
+        externalRunning: false,
       });
     }
     return this.getSnapshots();
@@ -250,7 +327,7 @@ export class ProcessManager extends EventEmitter {
     }
     const rl = readline.createInterface({ input: stream });
     rl.on('line', (line) => {
-      this.appendLog(entry, channel, line);
+      this.appendLog(entry, channel, stripAnsi(line));
     });
   }
 
@@ -272,14 +349,16 @@ export class ProcessManager extends EventEmitter {
   }
 
   private toSnapshot(entry: ManagedService): ServiceSnapshot {
-    const { definition, state, health } = entry;
+    const { definition, state, health, externalRunning } = entry;
+    const isExternal = externalRunning && entry.child === null;
     return {
       id: definition.id,
       name: definition.name,
       kind: definition.kind,
       sourceFile: definition.sourceFile,
       commandDisplay: definition.command.display,
-      status: state.status,
+      status: isExternal ? SERVICE_STATUS.RUNNING : state.status,
+      ...(isExternal ? { external: true } : {}),
       pid:
         state.status === SERVICE_STATUS.RUNNING ||
         state.status === SERVICE_STATUS.STARTING ||

@@ -30,12 +30,37 @@ const LONG_RUNNING_EXACT = new Set([
 
 const LONG_RUNNING_PREFIXES = ['dev:', 'start:', 'serve:', 'watch:'];
 
+const AGGREGATE_COMMAND_PATTERN =
+  /\b(?:concurrently|npm-run-all|run-p|turbo)\b|\bpnpm\b.*\s(?:-r|--recursive|--parallel)\b/i;
+
 export function isLongRunningScript(scriptName: string): boolean {
   const normalized = scriptName.trim().toLowerCase();
   if (LONG_RUNNING_EXACT.has(normalized)) {
     return true;
   }
   return LONG_RUNNING_PREFIXES.some((prefix) => normalized.startsWith(prefix));
+}
+
+export function isAggregateScript(
+  scriptName: string,
+  scriptBody: string,
+  allScriptNames: readonly string[],
+): boolean {
+  const normalized = scriptName.trim().toLowerCase();
+  if (!LONG_RUNNING_EXACT.has(normalized)) {
+    return false;
+  }
+  const prefix = `${normalized}:`;
+  const hasScopedSiblings = allScriptNames.some(
+    (other) => other.trim().toLowerCase().startsWith(prefix),
+  );
+  if (!hasScopedSiblings) {
+    return false;
+  }
+  if (AGGREGATE_COMMAND_PATTERN.test(scriptBody)) {
+    return true;
+  }
+  return scriptBody.toLowerCase().includes(prefix);
 }
 
 export function extractPortHint(scriptBody: string): number | undefined {
@@ -126,8 +151,12 @@ export class PackageJsonAdapter implements ServiceAdapter {
       const sourceFile = relDir ? `${relDir.replaceAll('\\', '/')}/package.json` : 'package.json';
       const executable = process.platform === 'win32' ? `${pm}.cmd` : pm;
 
+      const scriptNames = Object.keys(parsed.data.scripts);
       for (const [scriptName, scriptBody] of Object.entries(parsed.data.scripts)) {
         if (!isLongRunningScript(scriptName)) {
+          continue;
+        }
+        if (isAggregateScript(scriptName, scriptBody, scriptNames)) {
           continue;
         }
 

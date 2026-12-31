@@ -10,6 +10,7 @@ export interface ServiceSnapshot {
   readonly sourceFile: string;
   readonly commandDisplay: string;
   readonly status: ServiceStatus;
+  readonly external?: boolean;
   readonly pid: number | null;
   readonly startedAt: number | null;
   readonly exitCode: number | null;

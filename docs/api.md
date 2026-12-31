@@ -16,7 +16,7 @@ Devuelve el estado del daemon y la cantidad de servicios descubiertos.
 ```
 
 ### `GET /api/services`
-Devuelve la lista actual de servicios con su estado, PID, puerto detectado y salud.
+Devuelve la lista actual de servicios con su estado, indicador opcional `external` (`true` cuando un servicio `docker-compose` corre fuera de `harnex`), PID, puerto detectado y salud.
 
 ### `POST /api/services/:id/start`
 Arranca un servicio previamente descubierto por los adaptadores.
@@ -27,7 +27,7 @@ Arranca un servicio previamente descubierto por los adaptadores.
 - `409 Conflict`: el servicio ya está en ejecución
 
 ### `POST /api/services/:id/stop`
-Detiene el árbol de procesos del servicio (`taskkill /T` en Windows, grupo `-pid` en POSIX).
+Detiene el árbol de procesos del servicio (`taskkill /T` en Windows, grupo `-pid` en POSIX). Si el servicio es `compose` y se detectó como `external`, ejecuta `docker compose -f <archivo> stop <servicio>`.
 
 - `200 OK`: `{ "service": ServiceSnapshot }`
 - `404 Not Found`: el servicio no existe
@@ -69,7 +69,7 @@ Parámetros opcionales:
 - `sinceId` (o cabecera HTTP `Last-Event-ID`): devuelve únicamente líneas con `id > sinceId`.
 
 Eventos emitidos:
-- `event: log` con `id: <secuencia>` y `data` igual a `LogEntry` JSON (`id`, `serviceId`, `serviceName`, `stream`, `line`, `timestamp`).
+- `event: log` con `id: <secuencia>` y `data` igual a `LogEntry` JSON (`id`, `serviceId`, `serviceName`, `stream`, `line`, `timestamp`), con las secuencias de escape ANSI ya eliminadas.
 - `event: state` con `data` igual a `ServiceSnapshot` JSON cuando cambia el estado de un servicio.
 - `event: workspace` con `data` igual a `{ "workspaceDir": string, "services": ServiceSnapshot[] }` cuando cambia la carpeta activa.
 - Comentario `: keep-alive` cada 15 segundos para mantener la conexión abierta.
