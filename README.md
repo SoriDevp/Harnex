@@ -20,7 +20,7 @@
 
 ---
 
-`harnex` apunta a una carpeta, descubre sus servicios desde `package.json` (`npm` / `pnpm`) y `docker-compose.yml`, controla su ciclo de vida por árbol de procesos en Windows y Unix, vigila puertos y salud, y sirve *logs* separados por pestañas en tiempo real.
+`Harnex` apunta a una carpeta, descubre sus servicios desde `package.json` (`npm` / `pnpm`) y `docker-compose.yml`, controla su ciclo de vida por árbol de procesos en Windows y Unix, vigila puertos y salud, y sirve *logs* separados por pestañas en tiempo real.
 
 ## Por qué existe
 
@@ -100,7 +100,7 @@ Consulta el modelo completo en [docs/security.md](docs/security.md).
 
 - [Arquitectura](docs/architecture.md) · [Contrato HTTP y SSE](docs/api.md) · [Seguridad](docs/security.md) · [Guía de demostración](docs/demo-guide.md)
 - Decisiones de arquitectura: [ADR 0001 — Apagado por árbol](docs/adr/0001-process-tree-teardown.md) · [ADR 0002 — SSE y búfer circular](docs/adr/0002-sse-ring-buffer.md) · [ADR 0003 — Descubrimiento por adaptadores](docs/adr/0003-adapter-discovery.md)
-- Historial: [CHANGELOG.md](CHANGELOG.md) · [BITACORA.md](BITACORA.md)
+- Historial: [CHANGELOG.md](CHANGELOG.md)
 
 ## Hoja de ruta (v2)
 
