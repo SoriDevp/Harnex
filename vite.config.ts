@@ -4,6 +4,7 @@ import path from 'node:path';
 
 export default defineConfig({
   root: path.resolve(import.meta.dirname, 'src/web'),
+  publicDir: path.resolve(import.meta.dirname, 'public'),
   plugins: [react()],
   build: {
     outDir: path.resolve(import.meta.dirname, 'dist/web'),

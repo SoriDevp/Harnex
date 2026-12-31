@@ -96,10 +96,12 @@ describe('workspace HTTP endpoints', () => {
     expect(response.status).toBe(200);
     const body = (await response.json()) as {
       currentDir: string;
-      directories: Array<{ name: string; hasManifest: boolean }>;
+      directories: Array<{ name: string; path: string; hasManifest: boolean }>;
     };
     expect(body.currentDir).toBe(path.resolve(tempRoot));
-    expect(body.directories).toEqual([{ name: 'next-app', hasManifest: true }]);
+    expect(body.directories).toEqual([
+      { name: 'next-app', path: path.resolve(nextDir), hasManifest: true },
+    ]);
   });
 
   it('switches workspace via POST /api/workspace', async () => {

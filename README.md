@@ -1,28 +1,45 @@
-# harnex
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./public/harnex-logo.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="./public/harnex-logo-light.svg" />
+    <img alt="harnex" src="./public/harnex-logo-light.svg" width="84" height="84" />
+  </picture>
 
-Orquestador y observador local sin configuración para carpetas con varios servicios. Descubre scripts en `package.json` (npm/pnpm) y servicios en `docker-compose.yml`, gestiona sus árboles de procesos en Windows y Unix sin dejar huérfanos, vigila puertos y salud, y muestra *logs* filtrables en tiempo real en `127.0.0.1`.
+  <h1>harnex</h1>
 
-## Problema que resuelve
+  <p><strong>Orquestador y observador local sin configuración para proyectos multiservicio.</strong></p>
+  <p>Un comando. Un panel en <code>127.0.0.1</code>. Cero procesos huérfanos.</p>
 
-En proyectos fullstack es habitual abrir varias pestañas de terminal para levantar API, frontend y servicios auxiliares, perder el rastro de qué proceso ocupa un puerto o dejar procesos hijos activos al cerrar `npm run dev`. `harnex` concentra el arranque, el apagado por árbol y la lectura de *logs* en un solo comando local.
+  <p>
+    <img alt="Versión 0.1.0" src="https://img.shields.io/badge/version-0.1.0-2563EB?style=flat-square" />
+    <img alt="Node >= 20" src="https://img.shields.io/badge/node-%3E%3D20-339933?style=flat-square&logo=nodedotjs&logoColor=white" />
+    <img alt="pnpm >= 10" src="https://img.shields.io/badge/pnpm-%3E%3D10-F69220?style=flat-square&logo=pnpm&logoColor=white" />
+    <img alt="Licencia MIT" src="https://img.shields.io/badge/license-MIT-52525B?style=flat-square" />
+  </p>
+</div>
+
+---
+
+`harnex` apunta a una carpeta, descubre sus servicios desde `package.json` (`npm` / `pnpm`) y `docker-compose.yml`, controla su ciclo de vida por árbol de procesos en Windows y Unix, vigila puertos y salud, y sirve *logs* separados por pestañas en tiempo real.
+
+## Por qué existe
+
+En un proyecto fullstack normal terminas con cuatro terminales abiertas, un proceso hijo colgado ocupando el puerto `3000` y *logs* de API y frontend mezclados en la misma pantalla. `harnex` sustituye ese malabarismo por un proceso local en `127.0.0.1` que arranca, detiene por árbol y aísla la salida de cada servicio.
 
 ## Qué incluye la v1
 
-- Autodescubrimiento sin configuración mediante adaptadores (`package.json` npm/pnpm en raíz y subcarpetas de primer nivel, y `docker-compose.yml` / `compose.yml`).
-- Clasificación automática para mostrar scripts persistentes (`dev`, `start`, `serve`, `watch` y prefijos `dev:*`, `start:*`, `serve:*`, `watch:*`) y omitir tareas efímeras (`build`, `test`, `lint`).
-- Apagado limpio por árbol de procesos: `taskkill /T` (con escalado `/F`) en Windows y grupos `detached: true` con `SIGTERM`/`SIGKILL` sobre `-pid` en POSIX.
-- Detección de puertos y comprobación de salud TCP/HTTP con aviso de `port_conflict`.
-- Búfer circular acotado en memoria por servicio (`2000` líneas por defecto).
-- Streaming de *logs* y cambios de estado vía **SSE** con `Last-Event-ID`.
-- Interfaz React ligera servida exclusivamente en `127.0.0.1` con filtros por servicio, canal (`stdout`, `stderr`, `system`) y búsqueda de texto.
-
-## Requisitos
-
-- Node.js `>= 20`
-- `pnpm` `>= 10`
-- Docker (solo si arrancas servicios descubiertos desde `docker-compose.yml`)
+| Área | Comportamiento |
+| --- | --- |
+| **Autodescubrimiento** | Adaptadores sin configuración para `package.json` (`npm`/`pnpm` en raíz y subcarpetas de primer nivel) y `docker-compose.yml` / `compose.yml`. |
+| **Clasificación de scripts** | Muestra scripts persistentes (`dev`, `start`, `serve`, `watch` y prefijos `:`) y descarta tareas puntuales (`build`, `test`, `lint`). |
+| **Selector de carpeta** | Cambia de proyecto desde la barra superior sin reiniciar la CLI (`/api/fs/list` y `POST /api/workspace`). |
+| **Árbol de procesos** | Apagado limpio en Windows (`taskkill /T`, escalado a `/F`) y POSIX (`detached: true` + `SIGTERM`/`SIGKILL` sobre `-pid`). |
+| **Puertos y salud** | Detección de puertos activos, comprobación TCP/HTTP y estado `port_conflict` si otro proceso ocupa el puerto. |
+| **Logs por pestañas** | Streaming por **SSE** (`Last-Event-ID`), búfer circular acotado en servidor (`2000` líneas) y pestañas independientes por servicio en el panel (`1000` líneas cada una). |
 
 ## Inicio rápido
+
+Requisitos: **Node.js `>= 20`**, **pnpm `>= 10`** (y **Docker** solo si arrancas servicios de `docker-compose.yml`).
 
 ```powershell
 pnpm install
@@ -36,45 +53,54 @@ Abre la URL que imprime la terminal (por defecto `http://127.0.0.1:4321`).
 
 ```text
 harnex [path] [options]
+```
 
-Options:
-  --port <number>   Puerto en 127.0.0.1 (por defecto: 4321)
-  --no-open         No abrir el navegador automáticamente
-  --help            Mostrar ayuda
+| Opción | Descripción |
+| --- | --- |
+| `--port <number>` | Puerto en `127.0.0.1` (por defecto: `4321`) |
+| `--no-open` | No abrir el navegador automáticamente |
+| `--help` | Mostrar ayuda |
+
+## Cómo funciona
+
+```text
+Carpeta objetivo
+  ├── package.json (raíz + primer nivel) ─┐
+  └── docker-compose.yml / compose.yml   ─┴─► Adaptadores ─► ProcessManager (árbol)
+                                                                  │
+                                                HTTP + SSE (127.0.0.1) + RingBuffer
+                                                                  │
+                                                     Panel React (pestañas + filtros)
 ```
 
 ## Scripts de desarrollo
 
-- `pnpm run typecheck`: verificación estricta de tipos en servidor/CLI y frontend React.
-- `pnpm test`: pruebas unitarias e integración con Vitest.
-- `pnpm run build`: compilación de TypeScript (`dist/cli`, `dist/server`) y bundle React (`dist/web`).
-- `pnpm run dev:web`: servidor Vite en modo desarrollo con proxy hacia `/api`.
+| Comando | Acción |
+| --- | --- |
+| `pnpm run typecheck` | Verificación estricta de tipos en servidor/CLI y frontend React. |
+| `pnpm test` | Pruebas unitarias e integración con Vitest. |
+| `pnpm run build` | Compila `dist/cli`, `dist/server` y empaqueta `dist/web` (incluye los logos de `public/`). |
+| `pnpm run dev:web` | Levanta Vite en modo desarrollo con proxy hacia `/api`. |
 
 ## Seguridad
 
-- El servidor escucha únicamente en `127.0.0.1`.
-- Solo ejecuta servicios descubiertos en los manifiestos de la carpeta elegida al arrancar (allowlist por ID).
-- Entradas CLI, parámetros HTTP y manifiestos se validan con Zod.
+- Escucha exclusivamente en `127.0.0.1` (no expone servicios a la red local).
+- Solo ejecuta servicios descubiertos en los manifiestos de la carpeta activa (*allowlist* por ID).
+- Valida argumentos CLI, parámetros HTTP y manifiestos con **Zod**.
 
-Detalles completos en [docs/security.md](docs/security.md).
+Consulta el modelo completo en [docs/security.md](docs/security.md).
 
 ## Documentación
 
-- [Arquitectura](docs/architecture.md)
-- [Contrato HTTP y SSE](docs/api.md)
-- [Modelo de seguridad](docs/security.md)
-- [Guía de demostración](docs/demo-guide.md)
-- [ADR 0001 — Apagado por árbol de procesos](docs/adr/0001-process-tree-teardown.md)
-- [ADR 0002 — SSE y búfer circular](docs/adr/0002-sse-ring-buffer.md)
-- [ADR 0003 — Autodescubrimiento por adaptadores](docs/adr/0003-adapter-discovery.md)
-- [CHANGELOG](CHANGELOG.md)
-- [BITACORA](BITACORA.md)
+- [Arquitectura](docs/architecture.md) · [Contrato HTTP y SSE](docs/api.md) · [Seguridad](docs/security.md) · [Guía de demostración](docs/demo-guide.md)
+- Decisiones de arquitectura: [ADR 0001 — Apagado por árbol](docs/adr/0001-process-tree-teardown.md) · [ADR 0002 — SSE y búfer circular](docs/adr/0002-sse-ring-buffer.md) · [ADR 0003 — Descubrimiento por adaptadores](docs/adr/0003-adapter-discovery.md)
+- Historial: [CHANGELOG.md](CHANGELOG.md) · [BITACORA.md](BITACORA.md)
 
 ## Hoja de ruta (v2)
 
 - Adaptador **Maven / Gradle** para proyectos Java y Spring Boot.
 - **Probador ligero de endpoints** acoplado a OpenAPI/Swagger y correlacionado con los *logs* en vivo del servicio.
-- Archivo de configuración opcional para sobrescribir puertos, rutas de *health check* y orden de arranque.
+- Configuración opcional para sobrescribir puertos, rutas de *health check* y orden de arranque.
 
 ## Licencia
 
