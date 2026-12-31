@@ -12,8 +12,8 @@
 
   <p>
     <img alt="Versión 0.1.0" src="https://img.shields.io/badge/version-0.1.0-2563EB?style=flat-square" />
-    <img alt="Node >= 20" src="https://img.shields.io/badge/node-%3E%3D20-339933?style=flat-square&logo=nodedotjs&logoColor=white" />
-    <img alt="pnpm >= 10" src="https://img.shields.io/badge/pnpm-%3E%3D10-F69220?style=flat-square&logo=pnpm&logoColor=white" />
+    <img alt="Node 20+" src="https://img.shields.io/badge/node-20%2B-339933?style=flat-square&amp;logo=nodedotjs&amp;logoColor=white" />
+    <img alt="pnpm 10+" src="https://img.shields.io/badge/pnpm-10%2B-F69220?style=flat-square&amp;logo=pnpm&amp;logoColor=white" />
     <img alt="Licencia MIT" src="https://img.shields.io/badge/license-MIT-52525B?style=flat-square" />
   </p>
 </div>
