@@ -8,6 +8,7 @@ const ServiceSnapshotSchema = z.object({
   sourceFile: z.string(),
   commandDisplay: z.string(),
   status: z.enum(['stopped', 'starting', 'running', 'stopping', 'errored']),
+  external: z.boolean().optional(),
   pid: z.number().nullable(),
   startedAt: z.number().nullable(),
   exitCode: z.number().nullable(),

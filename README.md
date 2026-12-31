@@ -31,11 +31,11 @@ En un proyecto fullstack normal terminas con cuatro terminales abiertas, un proc
 | Área | Comportamiento |
 | --- | --- |
 | **Autodescubrimiento** | Adaptadores sin configuración para `package.json` (`npm`/`pnpm` en raíz y subcarpetas de primer nivel) y `docker-compose.yml` / `compose.yml`. |
-| **Clasificación de scripts** | Muestra scripts persistentes (`dev`, `start`, `serve`, `watch` y prefijos `:`) y descarta tareas puntuales (`build`, `test`, `lint`). |
+| **Clasificación de scripts** | Muestra scripts persistentes (`dev`, `start`, `serve`, `watch` y prefijos `:`), descarta tareas puntuales (`build`, `test`, `lint`) y omite agregadores (`concurrently`, `turbo`, `pnpm -r`, `npm-run-all`) cuando existen hermanos `<script>:*`. |
 | **Selector de carpeta** | Cambia de proyecto desde la barra superior sin reiniciar la CLI (`/api/fs/list` y `POST /api/workspace`). |
 | **Árbol de procesos** | Apagado limpio en Windows (`taskkill /T`, escalado a `/F`) y POSIX (`detached: true` + `SIGTERM`/`SIGKILL` sobre `-pid`). |
-| **Puertos y salud** | Detección de puertos activos, comprobación TCP/HTTP y estado `port_conflict` si otro proceso ocupa el puerto. |
-| **Logs por pestañas** | Streaming por **SSE** (`Last-Event-ID`), búfer circular acotado en servidor (`2000` líneas) y pestañas independientes por servicio en el panel (`1000` líneas cada una). |
+| **Puertos, salud y Compose** | Detección de puertos (incluidos `${VAR:-default}` y sintaxis larga en Compose), comprobación TCP/HTTP, estado `port_conflict` y detección `running (external)` con parada vía `docker compose stop` para contenedores levantados fuera de `harnex`. |
+| **Logs por pestañas** | Streaming por **SSE** (`Last-Event-ID`), limpieza de códigos ANSI en servidor (`NO_COLOR=1` + `stripAnsi`), búfer circular acotado (`2000` líneas) y pestañas independientes por servicio en el panel (`1000` líneas cada una). |
 
 ## Inicio rápido
 
