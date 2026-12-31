@@ -6,11 +6,16 @@ const MAX_LOGS_PER_SERVICE = 1000;
 export type LogsByService = Record<string, LogEntry[]>;
 
 interface UseLogStreamOptions {
+  readonly workspaceId?: string;
   readonly onServiceState: (snapshot: ServiceSnapshot) => void;
   readonly onWorkspaceChange?: (payload: WorkspacePayload) => void;
 }
 
-export function useLogStream({ onServiceState, onWorkspaceChange }: UseLogStreamOptions) {
+export function useLogStream({
+  workspaceId,
+  onServiceState,
+  onWorkspaceChange,
+}: UseLogStreamOptions) {
   const [logsByService, setLogsByService] = useState<LogsByService>({});
   const [connected, setConnected] = useState<boolean>(false);
   const seenIdsRef = useRef<Set<number>>(new Set());
@@ -20,7 +25,12 @@ export function useLogStream({ onServiceState, onWorkspaceChange }: UseLogStream
   onWorkspaceRef.current = onWorkspaceChange;
 
   useEffect(() => {
-    const source = new EventSource('/api/logs/stream');
+    seenIdsRef.current.clear();
+    setLogsByService({});
+    const streamUrl = workspaceId
+      ? `/api/logs/stream?workspaceId=${encodeURIComponent(workspaceId)}`
+      : '/api/logs/stream';
+    const source = new EventSource(streamUrl);
 
     source.onopen = () => {
       setConnected(true);
@@ -75,6 +85,9 @@ export function useLogStream({ onServiceState, onWorkspaceChange }: UseLogStream
       }
       try {
         const payload = JSON.parse(String(event.data)) as WorkspacePayload;
+        if (workspaceId && payload.workspaceId && payload.workspaceId !== workspaceId) {
+          return;
+        }
         seenIdsRef.current.clear();
         setLogsByService({});
         onWorkspaceRef.current?.(payload);
@@ -87,7 +100,7 @@ export function useLogStream({ onServiceState, onWorkspaceChange }: UseLogStream
       source.close();
       setConnected(false);
     };
-  }, []);
+  }, [workspaceId]);
 
   const clearLogs = useCallback((serviceId?: string) => {
     if (!serviceId) {

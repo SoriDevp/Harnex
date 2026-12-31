@@ -4,6 +4,7 @@ import type { LogEntry, LogStream, ServiceSnapshot } from '../../shared/types';
 import type { LogsByService } from './useLogStream';
 
 interface LogViewerProps {
+  readonly workspaceId?: string;
   readonly logsByService: LogsByService;
   readonly services: readonly ServiceSnapshot[];
   readonly selectedServiceId: string;
@@ -17,6 +18,7 @@ function formatTime(timestamp: number): string {
 }
 
 export function LogViewer({
+  workspaceId,
   logsByService,
   services,
   selectedServiceId,
@@ -147,6 +149,7 @@ export function LogViewer({
 
       {viewMode === 'endpoints' ? (
         <EndpointTester
+          workspaceId={workspaceId}
           service={activeService}
           onOpenLogs={() => setViewMode('logs')}
         />

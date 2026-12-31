@@ -14,7 +14,14 @@ export const CliArgsSchema = z.object({
 
 export type CliArgs = z.infer<typeof CliArgsSchema>;
 
+export const WorkspaceIdParamSchema = z
+  .string()
+  .min(1)
+  .max(64)
+  .regex(/^[a-z0-9-_]+$/);
+
 export const LogStreamQuerySchema = z.object({
+  workspaceId: WorkspaceIdParamSchema.optional(),
   serviceId: ServiceIdParamSchema.optional(),
   sinceId: z.number().int().min(0).default(0),
 });

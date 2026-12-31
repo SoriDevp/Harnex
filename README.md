@@ -32,10 +32,12 @@ En un proyecto fullstack normal terminas con cuatro terminales abiertas, un proc
 | --- | --- |
 | **Autodescubrimiento** | Adaptadores sin configuración para `package.json` (`npm`/`pnpm` en raíz y subcarpetas de primer nivel) y `docker-compose.yml` / `compose.yml`. |
 | **Clasificación de scripts** | Muestra scripts persistentes (`dev`, `start`, `serve`, `watch` y prefijos `:`), descarta tareas puntuales (`build`, `test`, `lint`) y omite agregadores (`concurrently`, `turbo`, `pnpm -r`, `npm-run-all`) cuando existen hermanos `<script>:*`. |
-| **Selector de carpeta** | Cambia de proyecto desde la barra superior sin reiniciar la CLI (`/api/fs/list` y `POST /api/workspace`). |
+| **Pestañas multi-proyecto** | Abre varios directorios en paralelo tipo navegador (`+` nueva pestaña, `×` cerrar deteniendo solo sus procesos) con un `ProcessManager` aislado por pestaña (`/api/workspaces`). |
+| **Selector de carpeta** | Cambia la carpeta de la pestaña activa desde la barra superior sin reiniciar la CLI (`/api/fs/list` y `POST /api/workspace`). |
 | **Árbol de procesos** | Apagado limpio en Windows (`taskkill /T`, escalado a `/F`) y POSIX (`detached: true` + `SIGTERM`/`SIGKILL` sobre `-pid`). |
-| **Puertos, salud y Compose** | Detección de puertos (incluidos `${VAR:-default}` y sintaxis larga en Compose), comprobación TCP/HTTP, estado `port_conflict` y detección `running (external)` con parada vía `docker compose stop` para contenedores levantados fuera de `harnex`. |
+| **Puertos, salud y Compose** | Detección de puertos en manifiestos (`${VAR:-default}` y sintaxis larga en Compose), en logs y por árbol de PID en el SO (`Get-NetTCPConnection` / `lsof`); comprobación TCP/HTTP, estado `port_conflict` y detección `running (external)` con parada vía `docker compose stop`. |
 | **Logs por pestañas** | Streaming por **SSE** (`Last-Event-ID`), limpieza de códigos ANSI en servidor (`NO_COLOR=1` + `stripAnsi`), búfer circular acotado (`2000` líneas) y pestañas independientes por servicio en el panel (`1000` líneas cada una). |
+| **Probador de endpoints** | Autodescubrimiento OpenAPI/Swagger en paralelo (12 rutas) con respaldo desde logs de NestJS, proxy estrictamente loopback, respuesta con latencia, formulario `email` + `password` en `/login` con captura de Bearer token en memoria y salto directo a **Ver logs**. |
 
 ## Inicio rápido
 

@@ -5,6 +5,7 @@ import type {
   OpenApiSpecSummary,
   ProxyResponsePayload,
   ServiceSnapshot,
+  WorkspacesListPayload,
 } from './types';
 
 const ServiceSnapshotSchema = z.object({
@@ -25,8 +26,33 @@ const ServiceSnapshotSchema = z.object({
 });
 
 const ServicesResponseSchema = z.object({
+  workspaceId: z.string().optional(),
   workspaceDir: z.string(),
   services: z.array(ServiceSnapshotSchema),
+});
+
+const WorkspaceTabSummarySchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  workspaceDir: z.string(),
+  serviceCount: z.number(),
+  runningCount: z.number(),
+});
+
+const WorkspacesListSchema = z.object({
+  activeWorkspaceId: z.string(),
+  workspaces: z.array(WorkspaceTabSummarySchema),
+});
+
+const OpenWorkspaceResponseSchema = z.object({
+  workspace: z.object({
+    id: z.string(),
+    name: z.string(),
+    workspaceDir: z.string(),
+    services: z.array(ServiceSnapshotSchema),
+  }),
+  activeWorkspaceId: z.string(),
+  workspaces: z.array(WorkspaceTabSummarySchema),
 });
 
 const ServiceActionResponseSchema = z.object({
@@ -47,12 +73,56 @@ const DirectoryListingSchema = z.object({
 });
 
 export interface ServicesPayload {
+  readonly workspaceId?: string;
   readonly workspaceDir: string;
   readonly services: ServiceSnapshot[];
 }
 
-export async function fetchServices(): Promise<ServicesPayload> {
-  const response = await fetch('/api/services');
+function withWorkspaceQuery(basePath: string, workspaceId?: string): string {
+  if (!workspaceId) {
+    return basePath;
+  }
+  const separator = basePath.includes('?') ? '&' : '?';
+  return `${basePath}${separator}workspaceId=${encodeURIComponent(workspaceId)}`;
+}
+
+export async function fetchWorkspaces(): Promise<WorkspacesListPayload> {
+  const response = await fetch('/api/workspaces');
+  if (!response.ok) {
+    throw new Error(`Failed to fetch workspaces (${response.status})`);
+  }
+  const raw: unknown = await response.json();
+  return WorkspacesListSchema.parse(raw);
+}
+
+export async function openWorkspaceTab(targetPath: string) {
+  const response = await fetch('/api/workspaces', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path: targetPath }),
+  });
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(body?.error ?? `Failed to open workspace (${response.status})`);
+  }
+  const raw: unknown = await response.json();
+  return OpenWorkspaceResponseSchema.parse(raw);
+}
+
+export async function closeWorkspaceTab(workspaceId: string): Promise<WorkspacesListPayload> {
+  const response = await fetch(`/api/workspaces/${encodeURIComponent(workspaceId)}`, {
+    method: 'DELETE',
+  });
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(body?.error ?? `Failed to close workspace (${response.status})`);
+  }
+  const raw: unknown = await response.json();
+  return WorkspacesListSchema.parse(raw);
+}
+
+export async function fetchServices(workspaceId?: string): Promise<ServicesPayload> {
+  const response = await fetch(withWorkspaceQuery('/api/services', workspaceId));
   if (!response.ok) {
     throw new Error(`Failed to fetch services (${response.status})`);
   }
@@ -63,10 +133,12 @@ export async function fetchServices(): Promise<ServicesPayload> {
 export async function runServiceAction(
   serviceId: string,
   action: 'start' | 'stop' | 'restart',
+  workspaceId?: string,
 ): Promise<ServiceSnapshot> {
-  const response = await fetch(`/api/services/${encodeURIComponent(serviceId)}/${action}`, {
-    method: 'POST',
-  });
+  const response = await fetch(
+    withWorkspaceQuery(`/api/services/${encodeURIComponent(serviceId)}/${action}`, workspaceId),
+    { method: 'POST' },
+  );
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as { error?: string } | null;
     throw new Error(body?.error ?? `Action ${action} failed (${response.status})`);
@@ -131,10 +203,14 @@ const ProxyResponseSchema = z.object({
 export async function fetchOpenApiSpec(
   serviceId: string,
   customUrl?: string,
+  workspaceId?: string,
 ): Promise<OpenApiSpecSummary> {
   const params = new URLSearchParams();
   if (customUrl && customUrl.trim().length > 0) {
     params.set('url', customUrl.trim());
+  }
+  if (workspaceId) {
+    params.set('workspaceId', workspaceId);
   }
   const query = params.toString();
   const response = await fetch(
@@ -157,9 +233,10 @@ export async function sendOpenApiRequest(
     headers?: Record<string, string>;
     body?: string;
   },
+  workspaceId?: string,
 ): Promise<ProxyResponsePayload> {
   const response = await fetch(
-    `/api/services/${encodeURIComponent(serviceId)}/openapi/request`,
+    withWorkspaceQuery(`/api/services/${encodeURIComponent(serviceId)}/openapi/request`, workspaceId),
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -174,8 +251,11 @@ export async function sendOpenApiRequest(
   return ProxyResponseSchema.parse(raw);
 }
 
-export async function selectWorkspace(targetPath: string): Promise<ServicesPayload> {
-  const response = await fetch('/api/workspace', {
+export async function selectWorkspace(
+  targetPath: string,
+  workspaceId?: string,
+): Promise<ServicesPayload> {
+  const response = await fetch(withWorkspaceQuery('/api/workspace', workspaceId), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ path: targetPath }),

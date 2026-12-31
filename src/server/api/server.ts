@@ -3,7 +3,7 @@ import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { LogEntry, ServiceDefinition, ServiceSnapshot } from '../core/types.js';
 import { discoverServices } from '../discovery/scanner.js';
-import type { ProcessManager } from '../process/process-manager.js';
+import { ProcessManager } from '../process/process-manager.js';
 import { listDirectory, validateWorkspaceDir } from '../workspace/fs-browser.js';
 import {
   discoverOpenApiSpec,
@@ -16,6 +16,7 @@ import {
   OpenApiProxyRequestSchema,
   OpenApiSpecQuerySchema,
   ServiceIdParamSchema,
+  WorkspaceIdParamSchema,
   WorkspaceSelectSchema,
 } from './schemas.js';
 
@@ -153,24 +154,83 @@ async function serveStatic(
   res.end(data);
 }
 
+interface WorkspaceEntry {
+  readonly id: string;
+  name: string;
+  workspaceDir: string;
+  readonly manager: ProcessManager;
+  readonly owned: boolean;
+}
+
+function summarizeWorkspace(entry: WorkspaceEntry) {
+  const snapshots = entry.manager.getSnapshots();
+  const runningCount = snapshots.filter(
+    (item) => item.status === 'running' || item.status === 'starting',
+  ).length;
+  return {
+    id: entry.id,
+    name: entry.name,
+    workspaceDir: entry.workspaceDir,
+    serviceCount: snapshots.length,
+    runningCount,
+  };
+}
+
 export async function createAppServer(options: ServerOptions): Promise<RunningServer> {
   const host = options.host ?? '127.0.0.1';
   const requestedPort = options.port ?? 4321;
   const healthIntervalMs = options.healthIntervalMs ?? 3000;
-  const { manager, webRootDir } = options;
+  const { webRootDir } = options;
   const discover = options.discover ?? discoverServices;
-  let currentWorkspaceDir = options.workspaceDir;
+
+  let nextWorkspaceSeq = 1;
+  const initialId = `ws-${nextWorkspaceSeq++}`;
+  const workspaces = new Map<string, WorkspaceEntry>([
+    [
+      initialId,
+      {
+        id: initialId,
+        name: path.basename(options.workspaceDir) || options.workspaceDir,
+        workspaceDir: options.workspaceDir,
+        manager: options.manager,
+        owned: false,
+      },
+    ],
+  ]);
+  let activeWorkspaceId = initialId;
+
+  const resolveWorkspace = (rawId: string | null | undefined): WorkspaceEntry | null => {
+    if (!rawId) {
+      return workspaces.get(activeWorkspaceId) ?? null;
+    }
+    const parsed = WorkspaceIdParamSchema.safeParse(rawId);
+    if (!parsed.success) {
+      return null;
+    }
+    return workspaces.get(parsed.data) ?? null;
+  };
+
+  const listWorkspacesPayload = () => ({
+    activeWorkspaceId,
+    workspaces: Array.from(workspaces.values(), summarizeWorkspace),
+  });
 
   const healthTimer = setInterval(() => {
-    void manager.refreshHealth();
+    for (const entry of workspaces.values()) {
+      void entry.manager.refreshHealth();
+    }
   }, healthIntervalMs);
   healthTimer.unref();
 
   const sseClients = new Set<http.ServerResponse>();
 
-  const broadcastWorkspace = (workspaceDir: string, services: ServiceSnapshot[]): void => {
+  const broadcastWorkspace = (
+    workspaceId: string,
+    workspaceDir: string,
+    services: ServiceSnapshot[],
+  ): void => {
     for (const client of sseClients) {
-      writeSseEvent(client, 'workspace', { workspaceDir, services });
+      writeSseEvent(client, 'workspace', { workspaceId, workspaceDir, services });
     }
   };
 
@@ -180,20 +240,119 @@ export async function createAppServer(options: ServerOptions): Promise<RunningSe
       const rawUrl = req.url ?? '/';
       const parsedUrl = new URL(rawUrl, `http://${host}`);
       const pathname = parsedUrl.pathname;
+      const requestedWorkspaceId = parsedUrl.searchParams.get('workspaceId');
 
       if (method === 'GET' && pathname === '/api/health') {
+        const ws = resolveWorkspace(requestedWorkspaceId);
         sendJson(res, 200, {
           ok: true,
-          workspaceDir: currentWorkspaceDir,
-          serviceCount: manager.getSnapshots().length,
+          workspaceId: ws?.id ?? activeWorkspaceId,
+          workspaceDir: ws?.workspaceDir ?? options.workspaceDir,
+          serviceCount: ws ? ws.manager.getSnapshots().length : 0,
+          workspaceCount: workspaces.size,
         });
         return;
       }
 
+      if (method === 'GET' && pathname === '/api/workspaces') {
+        sendJson(res, 200, listWorkspacesPayload());
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/workspaces') {
+        let rawBody: unknown;
+        try {
+          rawBody = await readJsonBody(req);
+        } catch {
+          sendJson(res, 400, { error: 'Invalid JSON request body' });
+          return;
+        }
+        const bodyResult = WorkspaceSelectSchema.safeParse(rawBody);
+        if (!bodyResult.success) {
+          sendJson(res, 400, { error: 'Invalid workspace path' });
+          return;
+        }
+        const validated = await validateWorkspaceDir(bodyResult.data.path);
+        if (!validated.ok) {
+          sendJson(res, 404, { error: validated.error.message, code: validated.error.code });
+          return;
+        }
+        const nextDir = validated.value;
+        const existing = Array.from(workspaces.values()).find(
+          (item) => item.workspaceDir.toLowerCase() === nextDir.toLowerCase(),
+        );
+        if (existing) {
+          activeWorkspaceId = existing.id;
+          sendJson(res, 200, {
+            workspace: {
+              id: existing.id,
+              name: existing.name,
+              workspaceDir: existing.workspaceDir,
+              services: existing.manager.getSnapshots(),
+            },
+            ...listWorkspacesPayload(),
+          });
+          return;
+        }
+        const discovered = await discover(nextDir);
+        const wsManager = new ProcessManager(discovered);
+        const id = `ws-${nextWorkspaceSeq++}`;
+        const entry: WorkspaceEntry = {
+          id,
+          name: path.basename(nextDir) || nextDir,
+          workspaceDir: nextDir,
+          manager: wsManager,
+          owned: true,
+        };
+        workspaces.set(id, entry);
+        activeWorkspaceId = id;
+        sendJson(res, 201, {
+          workspace: {
+            id: entry.id,
+            name: entry.name,
+            workspaceDir: entry.workspaceDir,
+            services: wsManager.getSnapshots(),
+          },
+          ...listWorkspacesPayload(),
+        });
+        return;
+      }
+
+      const wsDeleteMatch = /^\/api\/workspaces\/([^/]+)$/.exec(pathname);
+      if (method === 'DELETE' && wsDeleteMatch?.[1]) {
+        const idResult = WorkspaceIdParamSchema.safeParse(decodeURIComponent(wsDeleteMatch[1]));
+        if (!idResult.success) {
+          sendJson(res, 400, { error: 'Invalid workspace id' });
+          return;
+        }
+        const entry = workspaces.get(idResult.data);
+        if (!entry) {
+          sendJson(res, 404, { error: 'Workspace not found' });
+          return;
+        }
+        if (workspaces.size <= 1) {
+          sendJson(res, 400, { error: 'Cannot close the last open workspace' });
+          return;
+        }
+        await entry.manager.stopAll();
+        workspaces.delete(entry.id);
+        if (activeWorkspaceId === entry.id) {
+          activeWorkspaceId = workspaces.keys().next().value ?? activeWorkspaceId;
+        }
+        sendJson(res, 200, listWorkspacesPayload());
+        return;
+      }
+
       if (method === 'GET' && pathname === '/api/services') {
+        const ws = resolveWorkspace(requestedWorkspaceId);
+        if (!ws) {
+          sendJson(res, 404, { error: 'Workspace not found' });
+          return;
+        }
         sendJson(res, 200, {
-          workspaceDir: currentWorkspaceDir,
-          services: manager.getSnapshots(),
+          workspaceId: ws.id,
+          workspaceDir: ws.workspaceDir,
+          services: ws.manager.getSnapshots(),
         });
         return;
       }
@@ -207,7 +366,8 @@ export async function createAppServer(options: ServerOptions): Promise<RunningSe
           sendJson(res, 400, { error: 'Invalid directory query parameters' });
           return;
         }
-        const target = queryResult.data.path ?? currentWorkspaceDir;
+        const ws = resolveWorkspace(requestedWorkspaceId);
+        const target = queryResult.data.path ?? ws?.workspaceDir ?? options.workspaceDir;
         const result = await listDirectory(target, {
           showHidden: queryResult.data.showHidden,
         });
@@ -220,6 +380,11 @@ export async function createAppServer(options: ServerOptions): Promise<RunningSe
       }
 
       if (method === 'POST' && pathname === '/api/workspace') {
+        const ws = resolveWorkspace(requestedWorkspaceId);
+        if (!ws) {
+          sendJson(res, 404, { error: 'Workspace not found' });
+          return;
+        }
         let rawBody: unknown;
         try {
           rawBody = await readJsonBody(req);
@@ -239,21 +404,28 @@ export async function createAppServer(options: ServerOptions): Promise<RunningSe
         }
         const nextDir = validated.value;
         const discovered = await discover(nextDir);
-        const services = await manager.replaceServices(discovered);
-        currentWorkspaceDir = nextDir;
-        broadcastWorkspace(currentWorkspaceDir, services);
-        sendJson(res, 200, { workspaceDir: currentWorkspaceDir, services });
+        const services = await ws.manager.replaceServices(discovered);
+        ws.workspaceDir = nextDir;
+        ws.name = path.basename(nextDir) || nextDir;
+        activeWorkspaceId = ws.id;
+        broadcastWorkspace(ws.id, ws.workspaceDir, services);
+        sendJson(res, 200, { workspaceId: ws.id, workspaceDir: ws.workspaceDir, services });
         return;
       }
 
       const openapiMatch = /^\/api\/services\/([^/]+)\/openapi$/.exec(pathname);
       if (method === 'GET' && openapiMatch?.[1]) {
+        const ws = resolveWorkspace(requestedWorkspaceId);
+        if (!ws) {
+          sendJson(res, 404, { error: 'Workspace not found' });
+          return;
+        }
         const idResult = ServiceIdParamSchema.safeParse(decodeURIComponent(openapiMatch[1]));
         if (!idResult.success) {
           sendJson(res, 400, { error: 'Invalid service id' });
           return;
         }
-        const snapshotResult = manager.getSnapshot(idResult.data);
+        const snapshotResult = ws.manager.getSnapshot(idResult.data);
         if (!snapshotResult.ok) {
           sendJson(res, 404, { error: snapshotResult.error.message, code: snapshotResult.error.code });
           return;
@@ -271,7 +443,7 @@ export async function createAppServer(options: ServerOptions): Promise<RunningSe
         );
         if (!result.ok) {
           if (!queryResult.data.url) {
-            const logLines = manager.getLogsSince(0, idResult.data).map((entry) => entry.line);
+            const logLines = ws.manager.getLogsSince(0, idResult.data).map((entry) => entry.line);
             const fallback = extractEndpointsFromLogs(snapshotResult.value.detectedPort, logLines);
             if (fallback) {
               sendJson(res, 200, fallback);
@@ -290,12 +462,17 @@ export async function createAppServer(options: ServerOptions): Promise<RunningSe
 
       const openapiReqMatch = /^\/api\/services\/([^/]+)\/openapi\/request$/.exec(pathname);
       if (method === 'POST' && openapiReqMatch?.[1]) {
+        const ws = resolveWorkspace(requestedWorkspaceId);
+        if (!ws) {
+          sendJson(res, 404, { error: 'Workspace not found' });
+          return;
+        }
         const idResult = ServiceIdParamSchema.safeParse(decodeURIComponent(openapiReqMatch[1]));
         if (!idResult.success) {
           sendJson(res, 400, { error: 'Invalid service id' });
           return;
         }
-        const snapshotResult = manager.getSnapshot(idResult.data);
+        const snapshotResult = ws.manager.getSnapshot(idResult.data);
         if (!snapshotResult.ok) {
           sendJson(res, 404, { error: snapshotResult.error.message, code: snapshotResult.error.code });
           return;
@@ -326,6 +503,11 @@ export async function createAppServer(options: ServerOptions): Promise<RunningSe
 
       const actionMatch = /^\/api\/services\/([^/]+)\/(start|stop|restart)$/.exec(pathname);
       if (method === 'POST' && actionMatch?.[1] && actionMatch[2]) {
+        const ws = resolveWorkspace(requestedWorkspaceId);
+        if (!ws) {
+          sendJson(res, 404, { error: 'Workspace not found' });
+          return;
+        }
         const idResult = ServiceIdParamSchema.safeParse(decodeURIComponent(actionMatch[1]));
         if (!idResult.success) {
           sendJson(res, 400, { error: 'Invalid service id' });
@@ -336,10 +518,10 @@ export async function createAppServer(options: ServerOptions): Promise<RunningSe
 
         const result =
           action === 'start'
-            ? manager.start(serviceId)
+            ? ws.manager.start(serviceId)
             : action === 'stop'
-              ? await manager.stop(serviceId)
-              : await manager.restart(serviceId);
+              ? await ws.manager.stop(serviceId)
+              : await ws.manager.restart(serviceId);
 
         if (!result.ok) {
           sendJson(res, errorCodeToHttpStatus(result.error.code), {
@@ -360,6 +542,7 @@ export async function createAppServer(options: ServerOptions): Promise<RunningSe
         const serviceIdRaw = parsedUrl.searchParams.get('serviceId') ?? undefined;
 
         const queryResult = LogStreamQuerySchema.safeParse({
+          workspaceId: requestedWorkspaceId ?? undefined,
           serviceId: serviceIdRaw,
           sinceId: parseNonNegativeInt(sinceRaw),
         });
@@ -369,7 +552,12 @@ export async function createAppServer(options: ServerOptions): Promise<RunningSe
           return;
         }
 
-        const { serviceId, sinceId } = queryResult.data;
+        const { workspaceId, serviceId, sinceId } = queryResult.data;
+        const ws = resolveWorkspace(workspaceId);
+        if (!ws) {
+          sendJson(res, 404, { error: 'Workspace not found' });
+          return;
+        }
 
         res.writeHead(200, {
           'Content-Type': 'text/event-stream; charset=utf-8',
@@ -380,7 +568,7 @@ export async function createAppServer(options: ServerOptions): Promise<RunningSe
 
         sseClients.add(res);
 
-        const backlog = manager.getLogsSince(sinceId, serviceId);
+        const backlog = ws.manager.getLogsSince(sinceId, serviceId);
         for (const entry of backlog) {
           writeSseEvent(res, 'log', entry, entry.id);
         }
@@ -404,13 +592,13 @@ export async function createAppServer(options: ServerOptions): Promise<RunningSe
         }, 15000);
         keepAlive.unref();
 
-        manager.on('log', onLog);
-        manager.on('state', onState);
+        ws.manager.on('log', onLog);
+        ws.manager.on('state', onState);
 
         req.once('close', () => {
           clearInterval(keepAlive);
-          manager.off('log', onLog);
-          manager.off('state', onState);
+          ws.manager.off('log', onLog);
+          ws.manager.off('state', onState);
           sseClients.delete(res);
         });
         return;
@@ -457,6 +645,10 @@ export async function createAppServer(options: ServerOptions): Promise<RunningSe
         client.end();
       }
       sseClients.clear();
+      const ownedStops = Array.from(workspaces.values())
+        .filter((entry) => entry.owned)
+        .map((entry) => entry.manager.stopAll());
+      await Promise.all(ownedStops);
       await new Promise<void>((resolve) => {
         server.close(() => resolve());
       });
