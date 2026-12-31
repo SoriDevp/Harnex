@@ -1,0 +1,44 @@
+{
+  "name": "harnex",
+  "version": "0.1.0",
+  "description": "Zero-config local dev orchestrator and live log observer for multi-service folders.",
+  "license": "MIT",
+  "author": "Esteban Calo (Soridev)",
+  "type": "module",
+  "bin": {
+    "harnex": "./dist/cli/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "dev:web": "vite",
+    "build:server": "tsc -p tsconfig.json",
+    "build:web": "vite build",
+    "build": "pnpm run build:server && pnpm run build:web",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.web.json",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "start": "node dist/cli/index.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "yaml": "^2.7.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "^5.7.3",
+    "vite": "^6.0.7",
+    "vitest": "^2.1.8"
+  }
+}

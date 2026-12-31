@@ -1,0 +1,20 @@
+import { z } from 'zod';
+
+export const ServiceIdParamSchema = z
+  .string()
+  .min(1)
+  .max(120)
+  .regex(/^[a-z0-9-_]+$/);
+
+export const CliArgsSchema = z.object({
+  targetDir: z.string().min(1),
+  port: z.number().int().min(0).max(65535),
+  openBrowser: z.boolean(),
+});
+
+export type CliArgs = z.infer<typeof CliArgsSchema>;
+
+export const LogStreamQuerySchema = z.object({
+  serviceId: ServiceIdParamSchema.optional(),
+  sinceId: z.number().int().min(0).default(0),
+});
