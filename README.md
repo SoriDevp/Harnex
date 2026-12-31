@@ -20,13 +20,13 @@
 
 ---
 
-`Harnex` apunta a una carpeta, descubre sus servicios desde `package.json` (`npm` / `pnpm`) y `docker-compose.yml`, controla su ciclo de vida por árbol de procesos en Windows y Unix, vigila puertos y salud, y sirve *logs* separados por pestañas en tiempo real.
+`Harnex` apunta a una o varias carpetas en pestañas independientes, descubre sus servicios desde `package.json` (`npm` / `pnpm`) y `docker-compose.yml`, controla su ciclo de vida por árbol de procesos en Windows y Unix, vigila puertos y salud, sirve *logs* limpios por pestañas en tiempo real e incluye un probador ligero de endpoints con detección automática de OpenAPI/Swagger.
 
 ## Por qué existe
 
-En un proyecto fullstack normal terminas con cuatro terminales abiertas, un proceso hijo colgado ocupando el puerto `3000` y *logs* de API y frontend mezclados en la misma pantalla. `harnex` sustituye ese malabarismo por un proceso local en `127.0.0.1` que arranca, detiene por árbol y aísla la salida de cada servicio.
+En un proyecto fullstack normal terminas con cuatro terminales abiertas, un proceso hijo colgado ocupando el puerto `3000` y *logs* de API y frontend mezclados en la misma pantalla. `harnex` sustituye ese malabarismo por un proceso local en `127.0.0.1` que arranca, detiene por árbol, aísla la salida de cada servicio y permite probar sus endpoints sin salir del panel.
 
-## Qué incluye la v1
+## Qué incluye
 
 | Área | Comportamiento |
 | --- | --- |
@@ -70,13 +70,16 @@ harnex [path] [options]
 ## Cómo funciona
 
 ```text
-Carpeta objetivo
+Carpetas abiertas (pestañas)
   ├── package.json (raíz + primer nivel) ─┐
-  └── docker-compose.yml / compose.yml   ─┴─► Adaptadores ─► ProcessManager (árbol)
-                                                                  │
-                                                HTTP + SSE (127.0.0.1) + RingBuffer
-                                                                  │
-                                                     Panel React (pestañas + filtros)
+  └── docker-compose.yml / compose.yml   ─┴─► Adaptadores ─► Map<workspaceId, ProcessManager>
+                                                                ├── Árbol de procesos + stripAnsi
+                                                                ├── Probes (TCP/HTTP, Compose, PID)
+                                                                └── RingBuffer + OpenAPI/proxy loopback
+                                                                        │
+                                                      HTTP + SSE (127.0.0.1, Last-Event-ID)
+                                                                        │
+                                                       Panel React (proyectos, logs, endpoints)
 ```
 
 ## Scripts de desarrollo
@@ -91,7 +94,9 @@ Carpeta objetivo
 ## Seguridad
 
 - Escucha exclusivamente en `127.0.0.1` (no expone servicios a la red local).
-- Solo ejecuta servicios descubiertos en los manifiestos de la carpeta activa (*allowlist* por ID).
+- Solo ejecuta servicios descubiertos en los manifiestos de cada pestaña (*allowlist* por ID).
+- El proxy del probador de endpoints bloquea cualquier host fuera de loopback (`127.0.0.1`, `localhost`, `::1`).
+- Los *tokens* Bearer capturados desde `/login` viven solo en memoria de React y no se persisten en disco ni en `localStorage`.
 - Valida argumentos CLI, parámetros HTTP y manifiestos con **Zod**.
 
 Consulta el modelo completo en [docs/security.md](docs/security.md).
@@ -102,11 +107,11 @@ Consulta el modelo completo en [docs/security.md](docs/security.md).
 - Decisiones de arquitectura: [ADR 0001 — Apagado por árbol](docs/adr/0001-process-tree-teardown.md) · [ADR 0002 — SSE y búfer circular](docs/adr/0002-sse-ring-buffer.md) · [ADR 0003 — Descubrimiento por adaptadores](docs/adr/0003-adapter-discovery.md)
 - Historial: [CHANGELOG.md](CHANGELOG.md)
 
-## Hoja de ruta (v2)
+## Hoja de ruta
 
 - Adaptador **Maven / Gradle** para proyectos Java y Spring Boot.
-- **Probador ligero de endpoints** acoplado a OpenAPI/Swagger y correlacionado con los *logs* en vivo del servicio.
-- Configuración opcional para sobrescribir puertos, rutas de *health check* y orden de arranque.
+- Parada determinista con `docker compose stop` también para contenedores Compose arrancados desde `harnex`.
+- Configuración opcional para sobrescribir puertos, rutas de *health check*, orden de arranque y servicios ignorados.
 
 ## Licencia
 
