@@ -15,6 +15,34 @@ Devuelve el estado del daemon y la cantidad de servicios descubiertos.
 }
 ```
 
+### `GET /api/workspaces`
+Lista las pestañas de proyecto abiertas en el daemon.
+
+- `200 OK`: `{ "activeWorkspaceId": string, "workspaces": [{ "id": string, "name": string, "workspaceDir": string, "serviceCount": number, "runningCount": number }] }`
+
+### `POST /api/workspaces`
+Abre una carpeta nueva en una pestaña independiente (sin detener los proyectos ya abiertos). Si la carpeta ya estaba abierta, la devuelve y la marca como activa.
+
+Cuerpo JSON:
+```json
+{
+  "path": "/ruta/al/proyecto"
+}
+```
+
+- `201 Created` (o `200 OK` si ya existía): `{ "workspace": { "id": string, "name": string, "workspaceDir": string, "services": ServiceSnapshot[] }, "activeWorkspaceId": string, "workspaces": WorkspaceTabSummary[] }`
+- `400 Bad Request`: cuerpo JSON inválido o ruta vacía
+- `404 Not Found`: la carpeta no existe o no es accesible
+
+### `DELETE /api/workspaces/:id`
+Detiene únicamente los procesos de esa pestaña y la cierra. No permite cerrar la última pestaña abierta.
+
+- `200 OK`: `{ "activeWorkspaceId": string, "workspaces": WorkspaceTabSummary[] }`
+- `400 Bad Request`: identificador inválido o intento de cerrar la última pestaña
+- `404 Not Found`: la pestaña no existe
+
+> Las rutas `/api/services`, `/api/services/:id/*`, `/api/workspace`, `/api/fs/list` y `/api/logs/stream` aceptan el parámetro opcional `?workspaceId=<id>`. Si se omite, operan sobre la pestaña activa por defecto.
+
 ### `GET /api/services`
 Devuelve la lista actual de servicios con su estado, indicador opcional `external` (`true` cuando un servicio `docker-compose` corre fuera de `harnex`), PID, puerto detectado y salud.
 
@@ -40,7 +68,7 @@ Detiene el servicio si está activo y lo vuelve a arrancar.
 Busca y normaliza el esquema OpenAPI/Swagger de un servicio en loopback.
 
 Parámetros opcionales:
-- `url`: ruta relativa (p. ej. `/api/docs-json`) o URL `http://127.0.0.1:<puerto>/...` manual. Sin este parámetro, sondea en paralelo `/openapi.json`, `/docs-json`, `/api-json`, `/api/docs-json`, `/api/openapi.json`, `/api/api-json`, `/api/v1/docs-json`, `/api/v1/openapi.json`, `/swagger-json`, `/api/swagger-json`, `/v3/api-docs` y `/swagger/v1/swagger.json` sobre el puerto detectado del servicio.
+- `url`: ruta relativa (p. ej. `/api/docs-json`) o URL `http://127.0.0.1:<puerto>/...` manual. Sin este parámetro, sondea en paralelo `/openapi.json`, `/docs-json`, `/api-json`, `/api/docs-json`, `/api/openapi.json`, `/api/api-json`, `/api/v1/docs-json`, `/api/v1/openapi.json`, `/swagger-json`, `/api/swagger-json`, `/v3/api-docs` y `/swagger/v1/swagger.json` sobre el puerto detectado del servicio. Si no encuentra esquema OpenAPI y no se especificó `url` manual, extrae automáticamente rutas `Mapped {<ruta>, <METHOD>} route` de los logs de arranque de NestJS como respaldo.
 
 - `200 OK`: `{ "specUrl": string, "baseUrl": string, "title": string, "version": string, "endpoints": OpenApiEndpointSummary[] }`
 - `400 Bad Request`: identificador inválido, sin puerto detectado o URL fuera de loopback

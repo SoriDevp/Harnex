@@ -8,6 +8,7 @@ import type {
 } from '../../shared/types';
 
 interface EndpointTesterProps {
+  readonly workspaceId?: string;
   readonly service: ServiceSnapshot | null;
   readonly onOpenLogs: () => void;
 }
@@ -71,7 +72,7 @@ function extractTokenFromResponse(body: string, contentType: string): string | n
   return null;
 }
 
-export function EndpointTester({ service, onOpenLogs }: EndpointTesterProps) {
+export function EndpointTester({ workspaceId, service, onOpenLogs }: EndpointTesterProps) {
   const [specUrlInput, setSpecUrlInput] = useState<string>('');
   const [spec, setSpec] = useState<OpenApiSpecSummary | null>(null);
   const [specLoading, setSpecLoading] = useState<boolean>(false);
@@ -89,26 +90,29 @@ export function EndpointTester({ service, onOpenLogs }: EndpointTesterProps) {
   const [requestError, setRequestError] = useState<string | null>(null);
   const [response, setResponse] = useState<ProxyResponsePayload | null>(null);
 
-  const loadSpec = useCallback(async (serviceId: string, customUrl?: string) => {
-    setSpecLoading(true);
-    setSpecError(null);
-    try {
-      const loaded = await fetchOpenApiSpec(serviceId, customUrl);
-      setSpec(loaded);
-      setSpecUrlInput(loaded.specUrl);
-      const first = loaded.endpoints[0] ?? null;
-      setSelectedEndpoint(first);
-      setRequestPath(first?.path ?? '');
-      setResponse(null);
-      setRequestError(null);
-    } catch (err) {
-      setSpec(null);
-      setSelectedEndpoint(null);
-      setSpecError(err instanceof Error ? err.message : 'No se pudo cargar el esquema OpenAPI');
-    } finally {
-      setSpecLoading(false);
-    }
-  }, []);
+  const loadSpec = useCallback(
+    async (serviceId: string, customUrl?: string) => {
+      setSpecLoading(true);
+      setSpecError(null);
+      try {
+        const loaded = await fetchOpenApiSpec(serviceId, customUrl, workspaceId);
+        setSpec(loaded);
+        setSpecUrlInput(loaded.specUrl);
+        const first = loaded.endpoints[0] ?? null;
+        setSelectedEndpoint(first);
+        setRequestPath(first?.path ?? '');
+        setResponse(null);
+        setRequestError(null);
+      } catch (err) {
+        setSpec(null);
+        setSelectedEndpoint(null);
+        setSpecError(err instanceof Error ? err.message : 'No se pudo cargar el esquema OpenAPI');
+      } finally {
+        setSpecLoading(false);
+      }
+    },
+    [workspaceId],
+  );
 
   useEffect(() => {
     setSpec(null);
@@ -177,13 +181,17 @@ export function EndpointTester({ service, onOpenLogs }: EndpointTesterProps) {
         : selectedEndpoint.method !== 'GET' && requestBody.trim().length > 0
           ? requestBody
           : undefined;
-      const result = await sendOpenApiRequest(service.id, {
-        baseUrl: spec.baseUrl,
-        method: selectedEndpoint.method,
-        path: requestPath.trim() || selectedEndpoint.path,
-        ...(Object.keys(headers).length > 0 ? { headers } : {}),
-        ...(bodyToSend !== undefined ? { body: bodyToSend } : {}),
-      });
+      const result = await sendOpenApiRequest(
+        service.id,
+        {
+          baseUrl: spec.baseUrl,
+          method: selectedEndpoint.method,
+          path: requestPath.trim() || selectedEndpoint.path,
+          ...(Object.keys(headers).length > 0 ? { headers } : {}),
+          ...(bodyToSend !== undefined ? { body: bodyToSend } : {}),
+        },
+        workspaceId,
+      );
       setResponse(result);
       if (
         isLoginEndpoint(selectedEndpoint) &&

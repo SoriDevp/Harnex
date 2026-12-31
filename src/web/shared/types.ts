@@ -43,8 +43,22 @@ export interface DirectoryListing {
 }
 
 export interface WorkspacePayload {
+  readonly workspaceId?: string;
   readonly workspaceDir: string;
   readonly services: readonly ServiceSnapshot[];
+}
+
+export interface WorkspaceTabSummary {
+  readonly id: string;
+  readonly name: string;
+  readonly workspaceDir: string;
+  readonly serviceCount: number;
+  readonly runningCount: number;
+}
+
+export interface WorkspacesListPayload {
+  readonly activeWorkspaceId: string;
+  readonly workspaces: readonly WorkspaceTabSummary[];
 }
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
