@@ -225,6 +225,21 @@ export class ProcessManager extends EventEmitter {
     await Promise.all(activeIds.map((id) => this.stop(id)));
   }
 
+  async replaceServices(definitions: readonly ServiceDefinition[]): Promise<ServiceSnapshot[]> {
+    await this.stopAll();
+    this.services.clear();
+    for (const definition of definitions) {
+      this.services.set(definition.id, {
+        definition,
+        logs: new RingBuffer<LogEntry>(this.logCapacity),
+        state: { status: SERVICE_STATUS.STOPPED, exitCode: null },
+        health: HEALTH_STATUS.UNKNOWN,
+        child: null,
+      });
+    }
+    return this.getSnapshots();
+  }
+
   private attachStream(
     entry: ManagedService,
     stream: NodeJS.ReadableStream | null,

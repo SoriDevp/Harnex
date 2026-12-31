@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { LogEntry, LogStream, ServiceSnapshot } from '../../shared/types';
+import type { LogsByService } from './useLogStream';
 
 interface LogViewerProps {
-  readonly logs: readonly LogEntry[];
+  readonly logsByService: LogsByService;
   readonly services: readonly ServiceSnapshot[];
   readonly selectedServiceId: string;
   readonly onSelectService: (serviceId: string) => void;
-  readonly onClear: () => void;
+  readonly onClear: (serviceId: string) => void;
 }
 
 function formatTime(timestamp: number): string {
@@ -15,7 +16,7 @@ function formatTime(timestamp: number): string {
 }
 
 export function LogViewer({
-  logs,
+  logsByService,
   services,
   selectedServiceId,
   onSelectService,
@@ -26,12 +27,14 @@ export function LogViewer({
   const [autoScroll, setAutoScroll] = useState<boolean>(true);
   const viewerRef = useRef<HTMLDivElement | null>(null);
 
+  const activeServiceId = selectedServiceId;
+  const activeLogs: readonly LogEntry[] = activeServiceId
+    ? (logsByService[activeServiceId] ?? [])
+    : [];
+
   const filteredLogs = useMemo(() => {
     const normalized = query.trim().toLowerCase();
-    return logs.filter((entry) => {
-      if (selectedServiceId && entry.serviceId !== selectedServiceId) {
-        return false;
-      }
+    return activeLogs.filter((entry) => {
       if (streamFilter !== 'all' && entry.stream !== streamFilter) {
         return false;
       }
@@ -40,31 +43,43 @@ export function LogViewer({
       }
       return true;
     });
-  }, [logs, selectedServiceId, streamFilter, query]);
+  }, [activeLogs, streamFilter, query]);
 
   useEffect(() => {
     if (autoScroll && viewerRef.current) {
       viewerRef.current.scrollTop = viewerRef.current.scrollHeight;
     }
-  }, [filteredLogs, autoScroll]);
+  }, [filteredLogs, autoScroll, activeServiceId]);
 
   return (
     <section className="logs-pane">
-      <div className="logs-toolbar">
-        <select
-          className="select"
-          aria-label="Filter by service"
-          value={selectedServiceId}
-          onChange={(event) => onSelectService(event.target.value)}
-        >
-          <option value="">All services</option>
-          {services.map((service) => (
-            <option key={service.id} value={service.id}>
-              {service.name}
-            </option>
-          ))}
-        </select>
+      <div className="logs-tabs" role="tablist" aria-label="Service logs">
+        {services.length === 0 ? (
+          <span className="logs-tabs-empty">Sin servicios</span>
+        ) : (
+          services.map((service) => {
+            const isActive = service.id === activeServiceId;
+            const count = logsByService[service.id]?.length ?? 0;
+            return (
+              <button
+                key={service.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                className={`log-tab${isActive ? ' active' : ''}`}
+                title={service.name}
+                onClick={() => onSelectService(service.id)}
+              >
+                <span className={`log-tab-dot ${service.status}`} aria-hidden="true" />
+                <span className="log-tab-name">{service.name}</span>
+                {count > 0 ? <span className="log-tab-count">{count}</span> : null}
+              </button>
+            );
+          })
+        )}
+      </div>
 
+      <div className="logs-toolbar">
         <select
           className="select"
           aria-label="Filter by stream"
@@ -93,21 +108,25 @@ export function LogViewer({
           Auto-scroll
         </button>
 
-        <button type="button" className="btn" onClick={onClear}>
+        <button
+          type="button"
+          className="btn"
+          disabled={!activeServiceId || activeLogs.length === 0}
+          onClick={() => onClear(activeServiceId)}
+        >
           Clear
         </button>
       </div>
 
-      <div ref={viewerRef} className="logs-viewer">
-        {filteredLogs.length === 0 ? (
+      <div ref={viewerRef} className="logs-viewer" role="tabpanel">
+        {!activeServiceId ? (
+          <div className="empty-state">Select a service tab to view its logs.</div>
+        ) : filteredLogs.length === 0 ? (
           <div className="empty-state">No log lines match the current filters.</div>
         ) : (
           filteredLogs.map((entry) => (
             <div key={entry.id} className="log-line">
               <span className="log-time">{formatTime(entry.timestamp)}</span>
-              <span className="log-service" title={entry.serviceName}>
-                {entry.serviceName}
-              </span>
               <span className={`log-stream log-stream-${entry.stream}`}>
                 {entry.stream}
               </span>

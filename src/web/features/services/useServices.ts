@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { fetchServices, runServiceAction } from '../../shared/api';
-import type { ServiceSnapshot } from '../../shared/types';
+import { fetchServices, runServiceAction, selectWorkspace } from '../../shared/api';
+import type { ServiceSnapshot, WorkspacePayload } from '../../shared/types';
 
 export function useServices() {
   const [workspaceDir, setWorkspaceDir] = useState<string>('');
@@ -60,6 +60,21 @@ export function useServices() {
     [applySnapshot],
   );
 
+  const applyWorkspace = useCallback((payload: WorkspacePayload) => {
+    setWorkspaceDir(payload.workspaceDir);
+    setServices([...payload.services]);
+    setError(null);
+    setPendingIds(new Set());
+  }, []);
+
+  const switchWorkspace = useCallback(
+    async (targetPath: string) => {
+      const payload = await selectWorkspace(targetPath);
+      applyWorkspace(payload);
+    },
+    [applyWorkspace],
+  );
+
   return {
     workspaceDir,
     services,
@@ -67,6 +82,8 @@ export function useServices() {
     error,
     pendingIds,
     applySnapshot,
+    applyWorkspace,
+    switchWorkspace,
     trigger,
     reload,
   };

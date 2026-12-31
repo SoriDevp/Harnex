@@ -1,18 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { LogEntry, ServiceSnapshot } from '../../shared/types';
+import type { LogEntry, ServiceSnapshot, WorkspacePayload } from '../../shared/types';
 
-const MAX_CLIENT_LOGS = 2000;
+const MAX_LOGS_PER_SERVICE = 1000;
+
+export type LogsByService = Record<string, LogEntry[]>;
 
 interface UseLogStreamOptions {
   readonly onServiceState: (snapshot: ServiceSnapshot) => void;
+  readonly onWorkspaceChange?: (payload: WorkspacePayload) => void;
 }
 
-export function useLogStream({ onServiceState }: UseLogStreamOptions) {
-  const [logs, setLogs] = useState<LogEntry[]>([]);
+export function useLogStream({ onServiceState, onWorkspaceChange }: UseLogStreamOptions) {
+  const [logsByService, setLogsByService] = useState<LogsByService>({});
   const [connected, setConnected] = useState<boolean>(false);
   const seenIdsRef = useRef<Set<number>>(new Set());
   const onStateRef = useRef(onServiceState);
   onStateRef.current = onServiceState;
+  const onWorkspaceRef = useRef(onWorkspaceChange);
+  onWorkspaceRef.current = onWorkspaceChange;
 
   useEffect(() => {
     const source = new EventSource('/api/logs/stream');
@@ -35,12 +40,17 @@ export function useLogStream({ onServiceState }: UseLogStreamOptions) {
           return;
         }
         seenIdsRef.current.add(entry.id);
-        setLogs((prev) => {
-          const next = [...prev, entry];
-          if (next.length > MAX_CLIENT_LOGS) {
-            return next.slice(next.length - MAX_CLIENT_LOGS);
-          }
-          return next;
+        setLogsByService((prev) => {
+          const current = prev[entry.serviceId] ?? [];
+          const next = [...current, entry];
+          const trimmed =
+            next.length > MAX_LOGS_PER_SERVICE
+              ? next.slice(next.length - MAX_LOGS_PER_SERVICE)
+              : next;
+          return {
+            ...prev,
+            [entry.serviceId]: trimmed,
+          };
         });
       } catch {
         // Ignore malformed SSE payload.
@@ -59,19 +69,48 @@ export function useLogStream({ onServiceState }: UseLogStreamOptions) {
       }
     });
 
+    source.addEventListener('workspace', (event) => {
+      if (!(event instanceof MessageEvent)) {
+        return;
+      }
+      try {
+        const payload = JSON.parse(String(event.data)) as WorkspacePayload;
+        seenIdsRef.current.clear();
+        setLogsByService({});
+        onWorkspaceRef.current?.(payload);
+      } catch {
+        // Ignore malformed SSE payload.
+      }
+    });
+
     return () => {
       source.close();
       setConnected(false);
     };
   }, []);
 
-  const clearLogs = useCallback(() => {
-    seenIdsRef.current.clear();
-    setLogs([]);
+  const clearLogs = useCallback((serviceId?: string) => {
+    if (!serviceId) {
+      seenIdsRef.current.clear();
+      setLogsByService({});
+      return;
+    }
+    setLogsByService((prev) => {
+      const removed = prev[serviceId];
+      if (!removed || removed.length === 0) {
+        return prev;
+      }
+      for (const entry of removed) {
+        seenIdsRef.current.delete(entry.id);
+      }
+      const next = { ...prev };
+      delete next[serviceId];
+      return next;
+    });
   }, []);
 
   return {
-    logs,
+    logsByService,
     connected,
     clearLogs,
   };

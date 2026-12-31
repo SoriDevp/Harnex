@@ -36,6 +36,31 @@ Detiene el árbol de procesos del servicio (`taskkill /T` en Windows, grupo `-pi
 ### `POST /api/services/:id/restart`
 Detiene el servicio si está activo y lo vuelve a arrancar.
 
+### `GET /api/fs/list`
+Lista subcarpetas accesibles para el selector de carpetas de la interfaz local.
+
+Parámetros opcionales:
+- `path`: ruta absoluta a explorar (por defecto el `workspaceDir` activo).
+- `showHidden`: `true` o `false` (por defecto `false`, oculta carpetas que empiezan por `.`).
+
+- `200 OK`: `{ "currentDir": string, "parentDir": string | null, "roots": string[], "directories": [{ "name": string, "path": string, "hasManifest": boolean }] }`
+- `400 Bad Request`: parámetros de consulta inválidos
+- `404 Not Found`: la carpeta no existe o no es legible
+
+### `POST /api/workspace`
+Cambia la carpeta de trabajo activa: detiene los servicios en ejecución, re-escanea la nueva carpeta con los adaptadores y emite el evento SSE `workspace`.
+
+Cuerpo JSON:
+```json
+{
+  "path": "/ruta/al/nuevo/proyecto"
+}
+```
+
+- `200 OK`: `{ "workspaceDir": string, "services": ServiceSnapshot[] }`
+- `400 Bad Request`: cuerpo JSON inválido o ruta vacía
+- `404 Not Found`: la carpeta no existe o no es accesible
+
 ## Stream SSE
 
 ### `GET /api/logs/stream`
@@ -46,4 +71,5 @@ Parámetros opcionales:
 Eventos emitidos:
 - `event: log` con `id: <secuencia>` y `data` igual a `LogEntry` JSON (`id`, `serviceId`, `serviceName`, `stream`, `line`, `timestamp`).
 - `event: state` con `data` igual a `ServiceSnapshot` JSON cuando cambia el estado de un servicio.
+- `event: workspace` con `data` igual a `{ "workspaceDir": string, "services": ServiceSnapshot[] }` cuando cambia la carpeta activa.
 - Comentario `: keep-alive` cada 15 segundos para mantener la conexión abierta.

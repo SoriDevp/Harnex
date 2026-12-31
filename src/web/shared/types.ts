@@ -27,3 +27,21 @@ export interface LogEntry {
   readonly line: string;
   readonly timestamp: number;
 }
+
+export interface DirectoryEntry {
+  readonly name: string;
+  readonly path: string;
+  readonly hasManifest: boolean;
+}
+
+export interface DirectoryListing {
+  readonly currentDir: string;
+  readonly parentDir: string | null;
+  readonly roots: readonly string[];
+  readonly directories: readonly DirectoryEntry[];
+}
+
+export interface WorkspacePayload {
+  readonly workspaceDir: string;
+  readonly services: readonly ServiceSnapshot[];
+}
