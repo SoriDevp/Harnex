@@ -53,7 +53,7 @@ export function ServiceList({
                 <button
                   type="button"
                   className="service-name-btn"
-                  onClick={() => onSelect(isSelected ? '' : service.id)}
+                  onClick={() => onSelect(service.id)}
                 >
                   {service.name}
                 </button>

@@ -1,9 +1,16 @@
 import http from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
-import type { LogEntry, ServiceSnapshot } from '../core/types.js';
+import type { LogEntry, ServiceDefinition, ServiceSnapshot } from '../core/types.js';
+import { discoverServices } from '../discovery/scanner.js';
 import type { ProcessManager } from '../process/process-manager.js';
-import { LogStreamQuerySchema, ServiceIdParamSchema } from './schemas.js';
+import { listDirectory, validateWorkspaceDir } from '../workspace/fs-browser.js';
+import {
+  FsListQuerySchema,
+  LogStreamQuerySchema,
+  ServiceIdParamSchema,
+  WorkspaceSelectSchema,
+} from './schemas.js';
 
 export interface ServerOptions {
   readonly manager: ProcessManager;
@@ -12,6 +19,7 @@ export interface ServerOptions {
   readonly host?: string;
   readonly port?: number;
   readonly healthIntervalMs?: number;
+  readonly discover?: (dir: string) => Promise<ServiceDefinition[]>;
 }
 
 export interface RunningServer {
@@ -62,6 +70,28 @@ function parseNonNegativeInt(raw: string | null | undefined): number {
     return 0;
   }
   return parsed;
+}
+
+const MAX_JSON_BODY_BYTES = 16 * 1024;
+
+async function readJsonBody(req: http.IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = [];
+  let totalBytes = 0;
+
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    totalBytes += buf.length;
+    if (totalBytes > MAX_JSON_BODY_BYTES) {
+      throw new Error('Request body too large');
+    }
+    chunks.push(buf);
+  }
+
+  const raw = Buffer.concat(chunks).toString('utf-8').trim();
+  if (raw.length === 0) {
+    return null;
+  }
+  return JSON.parse(raw) as unknown;
 }
 
 function errorCodeToHttpStatus(code: string): number {
@@ -120,7 +150,9 @@ export async function createAppServer(options: ServerOptions): Promise<RunningSe
   const host = options.host ?? '127.0.0.1';
   const requestedPort = options.port ?? 4321;
   const healthIntervalMs = options.healthIntervalMs ?? 3000;
-  const { manager, workspaceDir, webRootDir } = options;
+  const { manager, webRootDir } = options;
+  const discover = options.discover ?? discoverServices;
+  let currentWorkspaceDir = options.workspaceDir;
 
   const healthTimer = setInterval(() => {
     void manager.refreshHealth();
@@ -128,6 +160,12 @@ export async function createAppServer(options: ServerOptions): Promise<RunningSe
   healthTimer.unref();
 
   const sseClients = new Set<http.ServerResponse>();
+
+  const broadcastWorkspace = (workspaceDir: string, services: ServiceSnapshot[]): void => {
+    for (const client of sseClients) {
+      writeSseEvent(client, 'workspace', { workspaceDir, services });
+    }
+  };
 
   const server = http.createServer((req, res) => {
     void (async () => {
@@ -139,7 +177,7 @@ export async function createAppServer(options: ServerOptions): Promise<RunningSe
       if (method === 'GET' && pathname === '/api/health') {
         sendJson(res, 200, {
           ok: true,
-          workspaceDir,
+          workspaceDir: currentWorkspaceDir,
           serviceCount: manager.getSnapshots().length,
         });
         return;
@@ -147,9 +185,57 @@ export async function createAppServer(options: ServerOptions): Promise<RunningSe
 
       if (method === 'GET' && pathname === '/api/services') {
         sendJson(res, 200, {
-          workspaceDir,
+          workspaceDir: currentWorkspaceDir,
           services: manager.getSnapshots(),
         });
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/api/fs/list') {
+        const queryResult = FsListQuerySchema.safeParse({
+          path: parsedUrl.searchParams.get('path') ?? undefined,
+          showHidden: parsedUrl.searchParams.get('showHidden') ?? undefined,
+        });
+        if (!queryResult.success) {
+          sendJson(res, 400, { error: 'Invalid directory query parameters' });
+          return;
+        }
+        const target = queryResult.data.path ?? currentWorkspaceDir;
+        const result = await listDirectory(target, {
+          showHidden: queryResult.data.showHidden,
+        });
+        if (!result.ok) {
+          sendJson(res, 404, { error: result.error.message, code: result.error.code });
+          return;
+        }
+        sendJson(res, 200, result.value);
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/workspace') {
+        let rawBody: unknown;
+        try {
+          rawBody = await readJsonBody(req);
+        } catch {
+          sendJson(res, 400, { error: 'Invalid JSON request body' });
+          return;
+        }
+        const bodyResult = WorkspaceSelectSchema.safeParse(rawBody);
+        if (!bodyResult.success) {
+          sendJson(res, 400, { error: 'Invalid workspace path' });
+          return;
+        }
+        const validated = await validateWorkspaceDir(bodyResult.data.path);
+        if (!validated.ok) {
+          sendJson(res, 404, { error: validated.error.message, code: validated.error.code });
+          return;
+        }
+        const nextDir = validated.value;
+        const discovered = await discover(nextDir);
+        const services = await manager.replaceServices(discovered);
+        currentWorkspaceDir = nextDir;
+        broadcastWorkspace(currentWorkspaceDir, services);
+        sendJson(res, 200, { workspaceDir: currentWorkspaceDir, services });
         return;
       }
 

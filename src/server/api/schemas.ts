@@ -18,3 +18,15 @@ export const LogStreamQuerySchema = z.object({
   serviceId: ServiceIdParamSchema.optional(),
   sinceId: z.number().int().min(0).default(0),
 });
+
+export const FsListQuerySchema = z.object({
+  path: z.string().max(1024).optional(),
+  showHidden: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((value) => value === 'true'),
+});
+
+export const WorkspaceSelectSchema = z.object({
+  path: z.string().trim().min(1).max(1024),
+});

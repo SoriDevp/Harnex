@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { ServiceSnapshot } from './types';
+import type { DirectoryListing, ServiceSnapshot } from './types';
 
 const ServiceSnapshotSchema = z.object({
   id: z.string(),
@@ -24,6 +24,19 @@ const ServicesResponseSchema = z.object({
 
 const ServiceActionResponseSchema = z.object({
   service: ServiceSnapshotSchema,
+});
+
+const DirectoryEntrySchema = z.object({
+  name: z.string(),
+  path: z.string(),
+  hasManifest: z.boolean(),
+});
+
+const DirectoryListingSchema = z.object({
+  currentDir: z.string(),
+  parentDir: z.string().nullable(),
+  roots: z.array(z.string()),
+  directories: z.array(DirectoryEntrySchema),
 });
 
 export interface ServicesPayload {
@@ -53,4 +66,39 @@ export async function runServiceAction(
   }
   const raw: unknown = await response.json();
   return ServiceActionResponseSchema.parse(raw).service;
+}
+
+export async function fetchDirectory(
+  targetPath?: string,
+  showHidden = false,
+): Promise<DirectoryListing> {
+  const params = new URLSearchParams();
+  if (targetPath && targetPath.trim().length > 0) {
+    params.set('path', targetPath.trim());
+  }
+  if (showHidden) {
+    params.set('showHidden', 'true');
+  }
+  const query = params.toString();
+  const response = await fetch(`/api/fs/list${query ? `?${query}` : ''}`);
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(body?.error ?? `Failed to list directory (${response.status})`);
+  }
+  const raw: unknown = await response.json();
+  return DirectoryListingSchema.parse(raw);
+}
+
+export async function selectWorkspace(targetPath: string): Promise<ServicesPayload> {
+  const response = await fetch('/api/workspace', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path: targetPath }),
+  });
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(body?.error ?? `Failed to switch workspace (${response.status})`);
+  }
+  const raw: unknown = await response.json();
+  return ServicesResponseSchema.parse(raw);
 }
