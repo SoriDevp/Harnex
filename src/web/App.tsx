@@ -53,6 +53,13 @@ export function App() {
     <div className="app-shell">
       <header className="topbar">
         <div className="topbar-brand">
+          <img
+            src="/harnex-logo.svg"
+            alt=""
+            className="brand-logo"
+            width={20}
+            height={20}
+          />
           <h1>harnex</h1>
           <button
             type="button"
