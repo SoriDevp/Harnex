@@ -4,9 +4,12 @@ import path from 'node:path';
 import type { LogEntry, ServiceDefinition, ServiceSnapshot } from '../core/types.js';
 import { discoverServices } from '../discovery/scanner.js';
 import { ProcessManager } from '../process/process-manager.js';
+import { findPidByListeningPort } from '../probe/process-port-probe.js';
+import { killProcessTree } from '../process/tree-killer.js';
 import { listDirectory, validateWorkspaceDir } from '../workspace/fs-browser.js';
 import { RecentWorkspacesStore } from '../workspace/recent-store.js';
 import {
+  clearSessionCookies,
   discoverOpenApiSpec,
   extractEndpointsFromLogs,
   proxyLoopbackRequest,
@@ -186,7 +189,7 @@ export async function createAppServer(options: ServerOptions): Promise<RunningSe
   const { webRootDir } = options;
   const discover = options.discover ?? discoverServices;
   const recentStore = options.recentStore ?? new RecentWorkspacesStore();
-  const startOnWelcome = options.startOnWelcome ?? false;
+  let startOnWelcome = options.startOnWelcome ?? false;
 
   let nextWorkspaceSeq = 1;
   const initialId = `ws-${nextWorkspaceSeq++}`;
@@ -306,6 +309,7 @@ export async function createAppServer(options: ServerOptions): Promise<RunningSe
         );
         if (existing) {
           activeWorkspaceId = existing.id;
+          startOnWelcome = false;
           await recentStore.record(existing.workspaceDir);
           sendJson(res, 200, {
             workspace: {
@@ -330,6 +334,7 @@ export async function createAppServer(options: ServerOptions): Promise<RunningSe
         };
         workspaces.set(id, entry);
         activeWorkspaceId = id;
+        startOnWelcome = false;
         await recentStore.record(nextDir);
         sendJson(res, 201, {
           workspace: {
@@ -433,6 +438,7 @@ export async function createAppServer(options: ServerOptions): Promise<RunningSe
         ws.workspaceDir = nextDir;
         ws.name = path.basename(nextDir) || nextDir;
         activeWorkspaceId = ws.id;
+        startOnWelcome = false;
         await recentStore.record(nextDir);
         broadcastWorkspace(ws.id, ws.workspaceDir, services);
         sendJson(res, 200, { workspaceId: ws.id, workspaceDir: ws.workspaceDir, services });
@@ -486,6 +492,23 @@ export async function createAppServer(options: ServerOptions): Promise<RunningSe
         return;
       }
 
+      const openapiCookiesMatch = /^\/api\/services\/([^/]+)\/openapi\/cookies$/.exec(pathname);
+      if (method === 'DELETE' && openapiCookiesMatch?.[1]) {
+        const ws = resolveWorkspace(requestedWorkspaceId);
+        if (!ws) {
+          sendJson(res, 404, { error: 'Workspace not found' });
+          return;
+        }
+        const idResult = ServiceIdParamSchema.safeParse(decodeURIComponent(openapiCookiesMatch[1]));
+        if (!idResult.success) {
+          sendJson(res, 400, { error: 'Invalid service id' });
+          return;
+        }
+        clearSessionCookies(`${ws.id}:${idResult.data}`);
+        sendJson(res, 200, { cookieCount: 0 });
+        return;
+      }
+
       const openapiReqMatch = /^\/api\/services\/([^/]+)\/openapi\/request$/.exec(pathname);
       if (method === 'POST' && openapiReqMatch?.[1]) {
         const ws = resolveWorkspace(requestedWorkspaceId);
@@ -515,7 +538,10 @@ export async function createAppServer(options: ServerOptions): Promise<RunningSe
           sendJson(res, 400, { error: 'Invalid proxy request payload' });
           return;
         }
-        const result = await proxyLoopbackRequest(bodyResult.data);
+        const result = await proxyLoopbackRequest({
+          ...bodyResult.data,
+          sessionKey: `${ws.id}:${idResult.data}`,
+        });
         if (!result.ok) {
           sendJson(res, result.error.code === 'INVALID_MANIFEST' ? 400 : 502, {
             error: result.error.message,
@@ -524,6 +550,49 @@ export async function createAppServer(options: ServerOptions): Promise<RunningSe
           return;
         }
         sendJson(res, 200, result.value);
+        return;
+      }
+
+      const freePortMatch = /^\/api\/services\/([^/]+)\/free-port$/.exec(pathname);
+      if (method === 'POST' && freePortMatch?.[1]) {
+        const ws = resolveWorkspace(requestedWorkspaceId);
+        if (!ws) {
+          sendJson(res, 404, { error: 'Workspace not found' });
+          return;
+        }
+        const idResult = ServiceIdParamSchema.safeParse(decodeURIComponent(freePortMatch[1]));
+        if (!idResult.success) {
+          sendJson(res, 400, { error: 'Invalid service id' });
+          return;
+        }
+        const snapshotResult = ws.manager.getSnapshot(idResult.data);
+        if (!snapshotResult.ok) {
+          sendJson(res, 404, { error: snapshotResult.error.message, code: snapshotResult.error.code });
+          return;
+        }
+        const targetPort = snapshotResult.value.detectedPort;
+        if (targetPort === null) {
+          sendJson(res, 400, { error: 'El servicio no tiene un puerto detectado' });
+          return;
+        }
+        const ownerPid = await findPidByListeningPort(targetPort);
+        if (ownerPid === null) {
+          sendJson(res, 404, { error: `No se encontró ningún proceso escuchando en el puerto :${targetPort}` });
+          return;
+        }
+        if (ownerPid === process.pid) {
+          sendJson(res, 409, { error: 'No se puede detener el propio proceso de Harnex' });
+          return;
+        }
+        await killProcessTree(ownerPid, 2000);
+        ws.manager.logSystem(idResult.data, `Freed port :${targetPort} (stopped pid ${ownerPid})`);
+        await ws.manager.refreshHealth();
+        const updated = ws.manager.getSnapshot(idResult.data);
+        sendJson(res, 200, {
+          freedPort: targetPort,
+          killedPid: ownerPid,
+          service: updated.ok ? updated.value : snapshotResult.value,
+        });
         return;
       }
 

@@ -31,7 +31,7 @@ export function WelcomeView({
           <div>
             <h2>Harnex</h2>
             <p className="welcome-subtitle">
-              Orquestador local sin configuración para proyectos multiservicio.
+              Panel de control local para desarrollo multiservicio.
             </p>
           </div>
         </div>

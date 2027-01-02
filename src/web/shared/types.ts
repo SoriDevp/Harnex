@@ -101,4 +101,5 @@ export interface ProxyResponsePayload {
   readonly contentType: string;
   readonly body: string;
   readonly truncated: boolean;
+  readonly cookieCount?: number;
 }

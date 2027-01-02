@@ -165,6 +165,33 @@ export async function fetchServices(workspaceId?: string): Promise<ServicesPaylo
   return ServicesResponseSchema.parse(raw);
 }
 
+export async function freeServicePort(
+  serviceId: string,
+  workspaceId?: string,
+): Promise<{ freedPort: number; killedPid: number; service: ServiceSnapshot }> {
+  const response = await fetch(
+    withWorkspaceQuery(
+      `/api/services/${encodeURIComponent(serviceId)}/free-port`,
+      workspaceId,
+    ),
+    { method: 'POST' },
+  );
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(body?.error ?? `Failed to free port (${response.status})`);
+  }
+  const raw = (await response.json()) as {
+    freedPort: number;
+    killedPid: number;
+    service: unknown;
+  };
+  return {
+    freedPort: raw.freedPort,
+    killedPid: raw.killedPid,
+    service: ServiceSnapshotSchema.parse(raw.service),
+  };
+}
+
 export async function runServiceAction(
   serviceId: string,
   action: 'start' | 'stop' | 'restart',
@@ -233,6 +260,7 @@ const ProxyResponseSchema = z.object({
   contentType: z.string(),
   body: z.string(),
   truncated: z.boolean(),
+  cookieCount: z.number().optional(),
 });
 
 export async function fetchOpenApiSpec(
@@ -284,6 +312,22 @@ export async function sendOpenApiRequest(
   }
   const raw: unknown = await response.json();
   return ProxyResponseSchema.parse(raw);
+}
+
+export async function clearServiceCookies(
+  serviceId: string,
+  workspaceId?: string,
+): Promise<void> {
+  const response = await fetch(
+    withWorkspaceQuery(
+      `/api/services/${encodeURIComponent(serviceId)}/openapi/cookies`,
+      workspaceId,
+    ),
+    { method: 'DELETE' },
+  );
+  if (!response.ok) {
+    throw new Error(`Failed to clear cookies (${response.status})`);
+  }
 }
 
 export async function selectWorkspace(

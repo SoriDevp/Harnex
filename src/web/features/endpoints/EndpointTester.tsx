@@ -1,5 +1,9 @@
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
-import { fetchOpenApiSpec, sendOpenApiRequest } from '../../shared/api';
+import {
+  clearServiceCookies,
+  fetchOpenApiSpec,
+  sendOpenApiRequest,
+} from '../../shared/api';
 import type {
   OpenApiEndpointSummary,
   OpenApiSpecSummary,
@@ -83,8 +87,10 @@ export function EndpointTester({ workspaceId, service, onOpenLogs }: EndpointTes
   const [bearerToken, setBearerToken] = useState<string>('');
   const [loginEmail, setLoginEmail] = useState<string>('');
   const [loginPassword, setLoginPassword] = useState<string>('');
+  const [showPassword, setShowPassword] = useState<boolean>(false);
   const [useRawJson, setUseRawJson] = useState<boolean>(false);
   const [tokenCaptured, setTokenCaptured] = useState<boolean>(false);
+  const [cookieCount, setCookieCount] = useState<number>(0);
   const [requestBody, setRequestBody] = useState<string>('');
   const [sending, setSending] = useState<boolean>(false);
   const [requestError, setRequestError] = useState<string | null>(null);
@@ -181,6 +187,19 @@ export function EndpointTester({ workspaceId, service, onOpenLogs }: EndpointTes
         : selectedEndpoint.method !== 'GET' && requestBody.trim().length > 0
           ? requestBody
           : undefined;
+
+      if (!showLoginForm && bodyToSend !== undefined) {
+        try {
+          JSON.parse(bodyToSend);
+        } catch {
+          setRequestError(
+            'El cuerpo no es JSON válido. Asegúrate de usar comillas dobles en claves y valores (por ejemplo {"email": "a@b.com"}).',
+          );
+          setSending(false);
+          return;
+        }
+      }
+
       const result = await sendOpenApiRequest(
         service.id,
         {
@@ -193,6 +212,9 @@ export function EndpointTester({ workspaceId, service, onOpenLogs }: EndpointTes
         workspaceId,
       );
       setResponse(result);
+      if (typeof result.cookieCount === 'number') {
+        setCookieCount(result.cookieCount);
+      }
       if (
         isLoginEndpoint(selectedEndpoint) &&
         result.status >= 200 &&
@@ -323,15 +345,26 @@ export function EndpointTester({ workspaceId, service, onOpenLogs }: EndpointTes
                             aria-label="Email de login"
                             autoComplete="username"
                           />
-                          <input
-                            type="password"
-                            className="input"
-                            value={loginPassword}
-                            onChange={(event) => setLoginPassword(event.target.value)}
-                            placeholder="Contraseña"
-                            aria-label="Contraseña de login"
-                            autoComplete="current-password"
-                          />
+                          <div className="endpoint-password-wrap">
+                            <input
+                              type={showPassword ? 'text' : 'password'}
+                              className="input endpoint-password-input"
+                              value={loginPassword}
+                              onChange={(event) => setLoginPassword(event.target.value)}
+                              placeholder="Contraseña"
+                              aria-label="Contraseña de login"
+                              autoComplete="current-password"
+                            />
+                            <button
+                              type="button"
+                              className="btn endpoint-password-toggle"
+                              aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                              aria-pressed={showPassword}
+                              onClick={() => setShowPassword((prev) => !prev)}
+                            >
+                              {showPassword ? 'Ocultar' : 'Ver'}
+                            </button>
+                          </div>
                         </div>
                       ) : (
                         <textarea
@@ -355,6 +388,26 @@ export function EndpointTester({ workspaceId, service, onOpenLogs }: EndpointTes
                     />
                   ) : null}
                 </form>
+
+                {cookieCount > 0 ? (
+                  <div className="endpoint-token-notice endpoint-session-row">
+                    <span>
+                      Sesión activa ({cookieCount}{' '}
+                      {cookieCount === 1 ? 'cookie' : 'cookies'} en memoria).
+                    </span>
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => {
+                        void clearServiceCookies(service.id, workspaceId).then(() => {
+                          setCookieCount(0);
+                        });
+                      }}
+                    >
+                      Limpiar cookies
+                    </button>
+                  </div>
+                ) : null}
 
                 {tokenCaptured ? (
                   <div className="endpoint-token-notice">
