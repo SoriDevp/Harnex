@@ -58,7 +58,15 @@ export interface WorkspaceTabSummary {
 
 export interface WorkspacesListPayload {
   readonly activeWorkspaceId: string;
+  readonly startOnWelcome?: boolean;
   readonly workspaces: readonly WorkspaceTabSummary[];
+}
+
+export interface RecentWorkspaceEntry {
+  readonly path: string;
+  readonly name: string;
+  readonly parentDir: string;
+  readonly lastOpenedAt: number;
 }
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';

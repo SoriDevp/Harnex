@@ -4,6 +4,7 @@ import type {
   HttpMethod,
   OpenApiSpecSummary,
   ProxyResponsePayload,
+  RecentWorkspaceEntry,
   ServiceSnapshot,
   WorkspacesListPayload,
 } from './types';
@@ -41,7 +42,19 @@ const WorkspaceTabSummarySchema = z.object({
 
 const WorkspacesListSchema = z.object({
   activeWorkspaceId: z.string(),
+  startOnWelcome: z.boolean().optional(),
   workspaces: z.array(WorkspaceTabSummarySchema),
+});
+
+const RecentWorkspaceEntrySchema = z.object({
+  path: z.string(),
+  name: z.string(),
+  parentDir: z.string(),
+  lastOpenedAt: z.number(),
+});
+
+const RecentWorkspacesResponseSchema = z.object({
+  recents: z.array(RecentWorkspaceEntrySchema),
 });
 
 const OpenWorkspaceResponseSchema = z.object({
@@ -119,6 +132,28 @@ export async function closeWorkspaceTab(workspaceId: string): Promise<Workspaces
   }
   const raw: unknown = await response.json();
   return WorkspacesListSchema.parse(raw);
+}
+
+export async function fetchRecentWorkspaces(): Promise<RecentWorkspaceEntry[]> {
+  const response = await fetch('/api/workspaces/recent');
+  if (!response.ok) {
+    throw new Error(`Failed to fetch recent workspaces (${response.status})`);
+  }
+  const raw: unknown = await response.json();
+  return RecentWorkspacesResponseSchema.parse(raw).recents;
+}
+
+export async function removeRecentWorkspace(targetPath: string): Promise<RecentWorkspaceEntry[]> {
+  const response = await fetch(
+    `/api/workspaces/recent?path=${encodeURIComponent(targetPath)}`,
+    { method: 'DELETE' },
+  );
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(body?.error ?? `Failed to remove recent workspace (${response.status})`);
+  }
+  const raw: unknown = await response.json();
+  return RecentWorkspacesResponseSchema.parse(raw).recents;
 }
 
 export async function fetchServices(workspaceId?: string): Promise<ServicesPayload> {
