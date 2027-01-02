@@ -1068,6 +1068,23 @@ body,
   gap: 0.5rem;
 }
 
+.endpoint-password-wrap {
+  display: flex;
+  align-items: stretch;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.endpoint-password-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.endpoint-password-toggle {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .endpoint-token-notice {
   padding: 0.45rem 0.7rem;
   border-radius: 6px;
@@ -1075,6 +1092,13 @@ body,
   color: var(--ok);
   background: color-mix(in srgb, var(--ok) 14%, transparent);
   border: 1px solid color-mix(in srgb, var(--ok) 40%, transparent);
+}
+
+.endpoint-session-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
 }
 
 .endpoint-response {

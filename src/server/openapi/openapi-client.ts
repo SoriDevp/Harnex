@@ -51,6 +51,7 @@ export interface ProxyRequestInput {
   readonly path: string;
   readonly headers?: Readonly<Record<string, string>>;
   readonly body?: string;
+  readonly sessionKey?: string;
 }
 
 export interface ProxyResponsePayload {
@@ -62,6 +63,58 @@ export interface ProxyResponsePayload {
   readonly contentType: string;
   readonly body: string;
   readonly truncated: boolean;
+  readonly cookieCount: number;
+}
+
+const cookieJarBySession = new Map<string, Map<string, string>>();
+
+function updateCookiesFromHeaders(sessionKey: string, setCookieHeaders: readonly string[]): void {
+  if (setCookieHeaders.length === 0) {
+    return;
+  }
+  let jar = cookieJarBySession.get(sessionKey);
+  if (!jar) {
+    jar = new Map<string, string>();
+    cookieJarBySession.set(sessionKey, jar);
+  }
+  for (const header of setCookieHeaders) {
+    const parts = header.split(';');
+    const nameValue = parts[0]?.trim();
+    if (!nameValue) {
+      continue;
+    }
+    const eqIndex = nameValue.indexOf('=');
+    if (eqIndex <= 0) {
+      continue;
+    }
+    const name = nameValue.slice(0, eqIndex).trim();
+    const value = nameValue.slice(eqIndex + 1).trim();
+    const hasExpiredMaxAge = parts.some((attr) => /^max-age\s*=\s*0$/i.test(attr.trim()));
+    if (!value || hasExpiredMaxAge) {
+      jar.delete(name);
+    } else {
+      jar.set(name, value);
+    }
+  }
+  if (jar.size === 0) {
+    cookieJarBySession.delete(sessionKey);
+  }
+}
+
+function buildCookieHeader(sessionKey: string): string | null {
+  const jar = cookieJarBySession.get(sessionKey);
+  if (!jar || jar.size === 0) {
+    return null;
+  }
+  return Array.from(jar.entries(), ([name, value]) => `${name}=${value}`).join('; ');
+}
+
+export function getSessionCookieCount(sessionKey: string): number {
+  return cookieJarBySession.get(sessionKey)?.size ?? 0;
+}
+
+export function clearSessionCookies(sessionKey: string): void {
+  cookieJarBySession.delete(sessionKey);
 }
 
 function isLoopbackUrl(raw: string): URL | null {
@@ -365,6 +418,16 @@ export async function proxyLoopbackRequest(
     headers['Content-Type'] = 'application/json';
   }
 
+  if (
+    input.sessionKey &&
+    !Object.keys(headers).some((k) => k.toLowerCase() === 'cookie')
+  ) {
+    const cookieHeader = buildCookieHeader(input.sessionKey);
+    if (cookieHeader) {
+      headers['Cookie'] = cookieHeader;
+    }
+  }
+
   const startedAt = Date.now();
   try {
     const response = await fetch(targetUrl, {
@@ -375,6 +438,13 @@ export async function proxyLoopbackRequest(
       redirect: 'manual',
     });
     const durationMs = Date.now() - startedAt;
+    if (input.sessionKey) {
+      const setCookies =
+        typeof response.headers.getSetCookie === 'function'
+          ? response.headers.getSetCookie()
+          : [];
+      updateCookiesFromHeaders(input.sessionKey, setCookies);
+    }
     const contentType = response.headers.get('content-type') ?? '';
     const buffer = Buffer.from(await response.arrayBuffer());
     const truncated = buffer.byteLength > MAX_RESPONSE_BYTES;
@@ -389,6 +459,7 @@ export async function proxyLoopbackRequest(
       contentType,
       body: slice.toString('utf8'),
       truncated,
+      cookieCount: input.sessionKey ? getSessionCookieCount(input.sessionKey) : 0,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

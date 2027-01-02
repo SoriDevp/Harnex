@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { fetchServices, runServiceAction, selectWorkspace } from '../../shared/api';
+import {
+  fetchServices,
+  freeServicePort,
+  runServiceAction,
+  selectWorkspace,
+} from '../../shared/api';
 import type { ServiceSnapshot, WorkspacePayload } from '../../shared/types';
 
 export function useServices(workspaceId?: string) {
@@ -76,6 +81,26 @@ export function useServices(workspaceId?: string) {
     [applyWorkspace, workspaceId],
   );
 
+  const freePort = useCallback(
+    async (serviceId: string) => {
+      setPendingIds((prev) => new Set(prev).add(serviceId));
+      setError(null);
+      try {
+        const result = await freeServicePort(serviceId, workspaceId);
+        applySnapshot(result.service);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'No se pudo liberar el puerto');
+      } finally {
+        setPendingIds((prev) => {
+          const next = new Set(prev);
+          next.delete(serviceId);
+          return next;
+        });
+      }
+    },
+    [applySnapshot, workspaceId],
+  );
+
   return {
     workspaceDir,
     services,
@@ -86,6 +111,7 @@ export function useServices(workspaceId?: string) {
     applyWorkspace,
     switchWorkspace,
     trigger,
+    freePort,
     reload,
   };
 }

@@ -18,9 +18,31 @@ import type {
   WorkspaceTabSummary,
 } from './shared/types';
 
+const ACTIVE_WORKSPACE_STORAGE_KEY = 'harnex.activeWorkspaceId';
+
+function readStoredWorkspaceId(): string {
+  try {
+    return window.sessionStorage.getItem(ACTIVE_WORKSPACE_STORAGE_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function writeStoredWorkspaceId(workspaceId: string): void {
+  try {
+    if (workspaceId) {
+      window.sessionStorage.setItem(ACTIVE_WORKSPACE_STORAGE_KEY, workspaceId);
+    } else {
+      window.sessionStorage.removeItem(ACTIVE_WORKSPACE_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage quota or restricted context errors.
+  }
+}
+
 export function App() {
   const [workspaces, setWorkspaces] = useState<readonly WorkspaceTabSummary[]>([]);
-  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>('');
+  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>(() => readStoredWorkspaceId());
   const [selectedServiceId, setSelectedServiceId] = useState<string>('');
   const [pickerMode, setPickerMode] = useState<'replace' | 'new-tab' | null>(null);
   const [welcomeActive, setWelcomeActive] = useState<boolean>(false);
@@ -46,11 +68,16 @@ export function App() {
     try {
       const payload = await fetchWorkspaces();
       setWorkspaces(payload.workspaces);
-      setActiveWorkspaceId((prev) =>
-        prev && payload.workspaces.some((item) => item.id === prev)
-          ? prev
-          : payload.activeWorkspaceId,
-      );
+      setActiveWorkspaceId((prev) => {
+        const stored = readStoredWorkspaceId();
+        const candidate = prev || stored;
+        const resolved =
+          candidate && payload.workspaces.some((item) => item.id === candidate)
+            ? candidate
+            : payload.activeWorkspaceId;
+        writeStoredWorkspaceId(resolved);
+        return resolved;
+      });
       if (!initializedRef.current) {
         initializedRef.current = true;
         if (payload.startOnWelcome) {
@@ -81,6 +108,7 @@ export function App() {
     applyWorkspace,
     switchWorkspace,
     trigger,
+    freePort,
   } = useServices(activeWorkspaceId || undefined);
 
   const handleWorkspaceChange = useCallback(
@@ -163,6 +191,12 @@ export function App() {
       setRecentsError(err instanceof Error ? err.message : 'No se pudo quitar de recientes');
     }
   };
+
+  useEffect(() => {
+    if (activeWorkspaceId) {
+      writeStoredWorkspaceId(activeWorkspaceId);
+    }
+  }, [activeWorkspaceId]);
 
   const handleSwitchTab = (workspaceId: string) => {
     setWelcomeActive(false);
@@ -294,6 +328,11 @@ export function App() {
             onSelect={setSelectedServiceId}
             onAction={(id, action) => {
               void trigger(id, action);
+            }}
+            onFreePort={(id, port) => {
+              if (window.confirm(`¿Detener el proceso que ocupa el puerto :${port}?`)) {
+                void freePort(id);
+              }
             }}
           />
           <LogViewer

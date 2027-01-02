@@ -1,6 +1,7 @@
 import http from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  clearSessionCookies,
   discoverOpenApiSpec,
   extractEndpointsFromLogs,
   parseOpenApiDocument,
@@ -152,5 +153,86 @@ describe('openapi-client', () => {
         parameters: [{ name: 'id', in: 'path', required: true }],
       },
     ]);
+  });
+
+  it('stores Set-Cookie per session, forwards Cookie header, and clears on logout or reset', async () => {
+    mockServer = http.createServer((req, res) => {
+      if (req.url === '/login') {
+        res.writeHead(200, {
+          'Content-Type': 'application/json',
+          'Set-Cookie': ['sid=abc123; HttpOnly; Path=/'],
+        });
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+      if (req.url === '/me') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ cookie: req.headers.cookie ?? null }));
+        return;
+      }
+      if (req.url === '/logout') {
+        res.writeHead(200, {
+          'Content-Type': 'application/json',
+          'Set-Cookie': ['sid=; Max-Age=0; Path=/'],
+        });
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    await new Promise<void>((resolve) => mockServer!.listen(0, '127.0.0.1', resolve));
+    const address = mockServer.address();
+    if (!address || typeof address === 'string') {
+      throw new Error('Expected TCP address');
+    }
+    const baseUrl = `http://127.0.0.1:${address.port}`;
+    const sessionKey = 'ws-test:api';
+    clearSessionCookies(sessionKey);
+
+    const loginRes = await proxyLoopbackRequest({
+      baseUrl,
+      method: 'POST',
+      path: '/login',
+      sessionKey,
+    });
+    expect(loginRes.ok).toBe(true);
+    if (loginRes.ok) {
+      expect(loginRes.value.cookieCount).toBe(1);
+    }
+
+    const meRes = await proxyLoopbackRequest({
+      baseUrl,
+      method: 'GET',
+      path: '/me',
+      sessionKey,
+    });
+    expect(meRes.ok).toBe(true);
+    if (meRes.ok) {
+      expect(JSON.parse(meRes.value.body)).toEqual({ cookie: 'sid=abc123' });
+    }
+
+    const logoutRes = await proxyLoopbackRequest({
+      baseUrl,
+      method: 'POST',
+      path: '/logout',
+      sessionKey,
+    });
+    expect(logoutRes.ok).toBe(true);
+    if (logoutRes.ok) {
+      expect(logoutRes.value.cookieCount).toBe(0);
+    }
+
+    const meAfterLogout = await proxyLoopbackRequest({
+      baseUrl,
+      method: 'GET',
+      path: '/me',
+      sessionKey,
+    });
+    expect(meAfterLogout.ok).toBe(true);
+    if (meAfterLogout.ok) {
+      expect(JSON.parse(meAfterLogout.value.body)).toEqual({ cookie: null });
+    }
   });
 });

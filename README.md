@@ -7,7 +7,7 @@
 
   <h1>harnex</h1>
 
-  <p><strong>Orquestador y observador local sin configuración para proyectos multiservicio.</strong></p>
+  <p><strong>Panel de control local para desarrollo multiservicio.</strong></p>
   <p>Un comando. Un panel en <code>127.0.0.1</code>. Cero procesos huérfanos.</p>
 
   <p>
@@ -32,12 +32,12 @@ En un proyecto fullstack normal terminas con cuatro terminales abiertas, un proc
 | --- | --- |
 | **Autodescubrimiento** | Adaptadores sin configuración para `package.json` (`npm`/`pnpm` en raíz y subcarpetas de primer nivel) y `docker-compose.yml` / `compose.yml`. |
 | **Clasificación de scripts** | Muestra scripts persistentes (`dev`, `start`, `serve`, `watch` y prefijos `:`), descarta tareas puntuales (`build`, `test`, `lint`) y omite agregadores (`concurrently`, `turbo`, `pnpm -r`, `npm-run-all`) cuando existen hermanos `<script>:*`. |
-| **Pestañas multi-proyecto** | Abre varios directorios en paralelo tipo navegador (`+` nueva pestaña, `×` cerrar deteniendo solo sus procesos) con un `ProcessManager` aislado por pestaña (`/api/workspaces`). |
+| **Pestañas multi-proyecto e inicio** | Pantalla **Inicio** estilo VS Code con historial de recientes fuera del repo (`recent-workspaces.json`) al arrancar sin ruta, y pestañas tipo navegador (`+` inicio/nueva pestaña, `×` cerrar deteniendo solo sus procesos) con un `ProcessManager` aislado por pestaña (`/api/workspaces`). |
 | **Selector de carpeta** | Cambia la carpeta de la pestaña activa desde la barra superior sin reiniciar la CLI (`/api/fs/list` y `POST /api/workspace`). |
 | **Árbol de procesos** | Apagado limpio en Windows (`taskkill /T`, escalado a `/F`) y POSIX (`detached: true` + `SIGTERM`/`SIGKILL` sobre `-pid`). |
 | **Puertos, salud y Compose** | Detección de puertos en manifiestos (`${VAR:-default}` y sintaxis larga en Compose), en logs y por árbol de PID en el SO (`Get-NetTCPConnection` / `lsof`); comprobación TCP/HTTP, estado `port_conflict` y detección `running (external)` con parada vía `docker compose stop`. |
-| **Logs por pestañas** | Streaming por **SSE** (`Last-Event-ID`), limpieza de códigos ANSI en servidor (`NO_COLOR=1` + `stripAnsi`), búfer circular acotado (`2000` líneas) y pestañas independientes por servicio en el panel (`1000` líneas cada una). |
-| **Probador de endpoints** | Autodescubrimiento OpenAPI/Swagger en paralelo (12 rutas) con respaldo desde logs de NestJS, proxy estrictamente loopback, respuesta con latencia, formulario `email` + `password` en `/login` con captura de Bearer token en memoria y salto directo a **Ver logs**. |
+| **Logs por pestañas** | Streaming por **SSE** (`Last-Event-ID`), limpieza de códigos ANSI en servidor (`NO_COLOR=1` + `stripAnsi`), búfer circular acotado (`2000` líneas) y pestañas independientes solo para servicios activos (`1000` líneas cada una). |
+| **Probador de endpoints** | Autodescubrimiento OpenAPI/Swagger en paralelo (12 rutas) con respaldo desde logs de NestJS, proxy estrictamente loopback con *cookie jar* en memoria (`Set-Cookie` / `Cookie` / `Limpiar cookies`), validación JSON previa al envío, respuesta con latencia, formulario `email` + `password` en `/login` con captura de Bearer token en memoria y salto directo a **Ver logs**. |
 
 ## Inicio rápido
 
@@ -96,7 +96,7 @@ Carpetas abiertas (pestañas)
 - Escucha exclusivamente en `127.0.0.1` (no expone servicios a la red local).
 - Solo ejecuta servicios descubiertos en los manifiestos de cada pestaña (*allowlist* por ID).
 - El proxy del probador de endpoints bloquea cualquier host fuera de loopback (`127.0.0.1`, `localhost`, `::1`).
-- Los *tokens* Bearer capturados desde `/login` viven solo en memoria de React y no se persisten en disco ni en `localStorage`.
+- Los *tokens* Bearer y las cookies `Set-Cookie` capturados desde `/login` viven solo en memoria (de React o del servidor) y no se persisten en disco ni en `localStorage`.
 - Valida argumentos CLI, parámetros HTTP y manifiestos con **Zod**.
 
 Consulta el modelo completo en [docs/security.md](docs/security.md).
