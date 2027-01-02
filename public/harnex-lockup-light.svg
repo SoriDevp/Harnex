@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 160" width="540" height="160" role="img" aria-label="Hernex">
+  <g transform="translate(8,8) scale(0.5625)">
+    <polygon fill="#09090B" points="46,54 27,73 82,128 27,183 46,202 120,128" />
+    <rect fill="#09090B" x="132" y="82" width="97" height="32" />
+    <rect fill="#2563EB" x="132" y="142" width="63" height="32" />
+  </g>
+  <text x="166" y="112" fill="#09090B" font-family="Inter, 'Segoe UI', system-ui, -apple-system, sans-serif" font-size="96" font-weight="700" letter-spacing="-3">Harnex</text>
+</svg>

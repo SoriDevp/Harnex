@@ -17,7 +17,7 @@ import {
 } from '../core/types.js';
 import { evaluateServiceHealth } from '../probe/health-probe.js';
 import { getRunningComposeServices, stopComposeService } from '../probe/compose-probe.js';
-import { findListeningPortForProcessTree } from '../probe/process-port-probe.js';
+import { findListeningPortsForProcessTrees } from '../probe/process-port-probe.js';
 import { killProcessTree } from './tree-killer.js';
 
 export interface ProcessManagerOptions {
@@ -41,9 +41,20 @@ const ANSI_ESCAPE_PATTERN = /\u001b(?:\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\[[0
 const LOG_URL_PORT_PATTERN = /https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):(\d{2,5})\b/i;
 const LOG_LISTEN_PORT_PATTERN =
   /\b(?:listening|running|started|ready|serving)\s+(?:on|at)\s+(?:https?:\/\/[^\s:]+:|port\s+|:\s*)(\d{2,5})\b/i;
+const LOG_EADDRINUSE_PATTERN = /\bEADDRINUSE\b.*?(?::|port\s*[:=]?\s*)(\d{2,5})\b/i;
 
 function stripAnsi(input: string): string {
   return input.replace(ANSI_ESCAPE_PATTERN, '');
+}
+
+export function extractPortConflictFromLogLine(line: string): number | undefined {
+  const match = LOG_EADDRINUSE_PATTERN.exec(line);
+  const raw = match?.[1];
+  if (!raw) {
+    return undefined;
+  }
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isInteger(parsed) && parsed >= 80 && parsed <= 65535 ? parsed : undefined;
 }
 
 export function extractPortFromLogLine(line: string): number | undefined {
@@ -143,23 +154,40 @@ export class ProcessManager extends EventEmitter {
       }),
     );
 
+    const pendingPortEntries = Array.from(this.services.values()).filter(
+      (entry) =>
+        entry.definition.kind === 'node' &&
+        entry.detectedPort === null &&
+        entry.child?.pid !== undefined,
+    );
+    if (pendingPortEntries.length > 0) {
+      const rootPids = pendingPortEntries
+        .map((entry) => entry.child?.pid)
+        .filter((pid): pid is number => pid !== undefined);
+      const portsByPid = await findListeningPortsForProcessTrees(rootPids);
+      for (const entry of pendingPortEntries) {
+        const pid = entry.child?.pid;
+        if (pid === undefined) {
+          continue;
+        }
+        const foundPort = portsByPid.get(pid);
+        if (foundPort !== undefined && entry.detectedPort === null) {
+          entry.detectedPort = foundPort;
+          this.emitStateChange(entry);
+        }
+      }
+    }
+
     await Promise.all(
       Array.from(this.services.values(), async (entry) => {
-        if (
-          entry.definition.kind === 'node' &&
-          entry.detectedPort === null &&
-          entry.child?.pid !== undefined
-        ) {
-          const foundPort = await findListeningPortForProcessTree(entry.child.pid);
-          if (foundPort !== undefined && entry.detectedPort === null) {
-            entry.detectedPort = foundPort;
-            this.emitStateChange(entry);
-          }
-        }
         const effectiveStatus = entry.externalRunning
           ? SERVICE_STATUS.RUNNING
           : entry.state.status;
-        const nextHealth = await evaluateServiceHealth(entry.definition, effectiveStatus);
+        const effectiveDef =
+          entry.detectedPort !== null && entry.definition.detectedPort === undefined
+            ? { ...entry.definition, detectedPort: entry.detectedPort }
+            : entry.definition;
+        const nextHealth = await evaluateServiceHealth(effectiveDef, effectiveStatus);
         if (entry.health !== nextHealth) {
           entry.health = nextHealth;
           this.emitStateChange(entry);
@@ -372,16 +400,30 @@ export class ProcessManager extends EventEmitter {
     entry.logs.push(logEntry);
     this.emit('log', logEntry);
 
-    if (
-      entry.detectedPort === null &&
-      (stream === LOG_STREAM.STDOUT || stream === LOG_STREAM.STDERR)
-    ) {
-      const detected = extractPortFromLogLine(line);
-      if (detected !== undefined) {
-        entry.detectedPort = detected;
+    if (stream === LOG_STREAM.STDOUT || stream === LOG_STREAM.STDERR) {
+      const conflictPort = extractPortConflictFromLogLine(line);
+      if (conflictPort !== undefined) {
+        entry.detectedPort = conflictPort;
+        entry.health = HEALTH_STATUS.PORT_CONFLICT;
         this.emitStateChange(entry);
+        return;
+      }
+      if (entry.detectedPort === null) {
+        const detected = extractPortFromLogLine(line);
+        if (detected !== undefined) {
+          entry.detectedPort = detected;
+          this.emitStateChange(entry);
+        }
       }
     }
+  }
+
+  logSystem(id: string, message: string): void {
+    const entry = this.services.get(id);
+    if (!entry) {
+      return;
+    }
+    this.appendLog(entry, LOG_STREAM.SYSTEM, message);
   }
 
   private emitStateChange(entry: ManagedService): void {

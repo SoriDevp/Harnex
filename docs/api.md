@@ -15,6 +15,20 @@ Devuelve el estado del daemon y la cantidad de servicios descubiertos.
 }
 ```
 
+### `GET /api/workspaces/recent`
+Devuelve el historial acotado de proyectos recientes guardado en la carpeta de configuración del usuario (`%APPDATA%\harnex\recent-workspaces.json` en Windows o `~/.config/harnex/recent-workspaces.json` en Linux/macOS), filtrando carpetas que ya no existan en disco.
+
+- `200 OK`: `{ "recents": [{ "path": string, "name": string, "parentDir": string, "lastOpenedAt": number }] }`
+
+### `DELETE /api/workspaces/recent`
+Elimina una ruta del historial de recientes.
+
+Parámetro obligatorio:
+- `path`: ruta de la carpeta a quitar.
+
+- `200 OK`: `{ "recents": RecentWorkspaceEntry[] }`
+- `400 Bad Request`: falta el parámetro `path`
+
 ### `GET /api/workspaces`
 Lista las pestañas de proyecto abiertas en el daemon.
 
@@ -88,10 +102,19 @@ Cuerpo JSON:
 }
 ```
 
-- `200 OK`: `{ "url": string, "method": string, "status": number, "statusText": string, "durationMs": number, "contentType": string, "body": string, "truncated": boolean }`
+- `200 OK`: `{ "url": string, "method": string, "status": number, "statusText": string, "durationMs": number, "contentType": string, "body": string, "truncated": boolean, "cookieCount": number }`
 - `400 Bad Request`: payload inválido o destino fuera de loopback
 - `404 Not Found`: el servicio no existe
 - `502 Bad Gateway`: el servicio destino no respondió
+
+El proxy mantiene un *cookie jar* en memoria por sesión (`workspaceId:serviceId`): captura `Set-Cookie` en las respuestas (borra si el valor está vacío o trae `Max-Age=0`) y reenvía `Cookie` en las siguientes llamadas del mismo servicio sin exponer valores `HttpOnly` al navegador.
+
+### `DELETE /api/services/:id/openapi/cookies`
+Limpia las cookies guardadas en memoria para ese servicio y pestaña (`?workspaceId=` opcional).
+
+- `200 OK`: `{ "cookieCount": 0 }`
+- `400 Bad Request`: identificador inválido
+- `404 Not Found`: pestaña no encontrada
 
 ### `GET /api/fs/list`
 Lista subcarpetas accesibles para el selector de carpetas de la interfaz local.

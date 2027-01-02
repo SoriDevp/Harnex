@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ServiceDefinition } from '../src/server/core/types.js';
 import {
   ProcessManager,
+  extractPortConflictFromLogLine,
   extractPortFromLogLine,
 } from '../src/server/process/process-manager.js';
 
@@ -94,6 +95,10 @@ describe('ProcessManager', () => {
     expect(extractPortFromLogLine('Application is running on: http://localhost:4105')).toBe(4105);
     expect(extractPortFromLogLine('Server listening on port 3000')).toBe(3000);
     expect(extractPortFromLogLine('Connected to mysql on port 3306')).toBeUndefined();
+    expect(
+      extractPortConflictFromLogLine('Error: listen EADDRINUSE: address already in use :::3001'),
+    ).toBe(3001);
+    expect(extractPortConflictFromLogLine('port: 3001')).toBeUndefined();
 
     const service = createNodeEchoService(
       'autoport',

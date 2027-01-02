@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
-const PROBE_TIMEOUT_MS = 3500;
+const PROBE_TIMEOUT_MS = 8000;
 
 function parseFirstValidPort(output: string): number | undefined {
   const ports = output
@@ -14,22 +14,55 @@ function parseFirstValidPort(output: string): number | undefined {
   return ports[0];
 }
 
-async function findWindowsTreeListeningPort(rootPid: number): Promise<number | undefined> {
+async function findWindowsTreeListeningPortsBatch(
+  rootPids: readonly number[],
+): Promise<Map<number, number>> {
+  const result = new Map<number, number>();
+  if (rootPids.length === 0) {
+    return result;
+  }
+
+  const pidListLiteral = rootPids.join(',');
   const script = [
     '$procs = Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId -ErrorAction SilentlyContinue',
-    '$set = [System.Collections.Generic.HashSet[int]]::new()',
-    '$queue = [System.Collections.Generic.Queue[int]]::new()',
-    `[void]$set.Add(${rootPid})`,
-    `$queue.Enqueue(${rootPid})`,
-    'while ($queue.Count -gt 0) {',
-    '  $cur = $queue.Dequeue()',
-    '  foreach ($p in $procs) {',
-    '    if ($p.ParentProcessId -eq $cur -and $set.Add([int]$p.ProcessId)) {',
-    '      $queue.Enqueue([int]$p.ProcessId)',
-    '    }',
+    '$listen = Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue',
+    '$byParent = @{}',
+    'foreach ($p in $procs) {',
+    '  $ppid = [int]$p.ParentProcessId',
+    '  if (-not $byParent.ContainsKey($ppid)) { $byParent[$ppid] = [System.Collections.Generic.List[int]]::new() }',
+    '  $byParent[$ppid].Add([int]$p.ProcessId)',
+    '}',
+    '$portsByPid = @{}',
+    'foreach ($c in $listen) {',
+    '  $opid = [int]$c.OwningProcess',
+    '  $lport = [int]$c.LocalPort',
+    '  if ($lport -ge 80 -and $lport -le 65535) {',
+    '    if (-not $portsByPid.ContainsKey($opid)) { $portsByPid[$opid] = [System.Collections.Generic.List[int]]::new() }',
+    '    $portsByPid[$opid].Add($lport)',
     '  }',
     '}',
-    'Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $set.Contains([int]$_.OwningProcess) } | Select-Object -ExpandProperty LocalPort',
+    `foreach ($root in @(${pidListLiteral})) {`,
+    '  $set = [System.Collections.Generic.HashSet[int]]::new()',
+    '  $queue = [System.Collections.Generic.Queue[int]]::new()',
+    '  [void]$set.Add([int]$root)',
+    '  $queue.Enqueue([int]$root)',
+    '  while ($queue.Count -gt 0) {',
+    '    $cur = $queue.Dequeue()',
+    '    if ($byParent.ContainsKey($cur)) {',
+    '      foreach ($child in $byParent[$cur]) {',
+    '        if ($set.Add($child)) { $queue.Enqueue($child) }',
+    '      }',
+    '    }',
+    '  }',
+    '  $found = [System.Collections.Generic.List[int]]::new()',
+    '  foreach ($pidItem in $set) {',
+    '    if ($portsByPid.ContainsKey($pidItem)) { $found.AddRange($portsByPid[$pidItem]) }',
+    '  }',
+    '  if ($found.Count -gt 0) {',
+    '    $found.Sort()',
+    '    Write-Output "$root=$($found[0])"',
+    '  }',
+    '}',
   ].join('\n');
 
   try {
@@ -38,10 +71,28 @@ async function findWindowsTreeListeningPort(rootPid: number): Promise<number | u
       ['-NoProfile', '-NonInteractive', '-Command', script],
       { timeout: PROBE_TIMEOUT_MS, windowsHide: true },
     );
-    return parseFirstValidPort(stdout);
+    for (const line of stdout.split(/\r?\n/)) {
+      const match = /^(\d+)=(\d+)$/.exec(line.trim());
+      if (!match?.[1] || !match[2]) {
+        continue;
+      }
+      const rootPid = Number.parseInt(match[1], 10);
+      const port = Number.parseInt(match[2], 10);
+      if (
+        Number.isInteger(rootPid) &&
+        rootPid > 0 &&
+        Number.isInteger(port) &&
+        port >= 80 &&
+        port <= 65535
+      ) {
+        result.set(rootPid, port);
+      }
+    }
   } catch {
-    return undefined;
+    // Ignore transient probe error or timeout; next health tick retries.
   }
+
+  return result;
 }
 
 async function collectPosixProcessTree(rootPid: number): Promise<number[]> {
@@ -90,14 +141,67 @@ async function findPosixTreeListeningPort(rootPid: number): Promise<number | und
   }
 }
 
+export async function findListeningPortsForProcessTrees(
+  rootPids: readonly number[],
+): Promise<Map<number, number>> {
+  const validPids = rootPids.filter((pid) => Number.isInteger(pid) && pid > 0);
+  if (validPids.length === 0) {
+    return new Map();
+  }
+  if (process.platform === 'win32') {
+    return findWindowsTreeListeningPortsBatch(validPids);
+  }
+  const map = new Map<number, number>();
+  await Promise.all(
+    validPids.map(async (pid) => {
+      const port = await findPosixTreeListeningPort(pid);
+      if (port !== undefined) {
+        map.set(pid, port);
+      }
+    }),
+  );
+  return map;
+}
+
 export async function findListeningPortForProcessTree(
   rootPid: number,
 ): Promise<number | undefined> {
-  if (!Number.isInteger(rootPid) || rootPid <= 0) {
-    return undefined;
+  const map = await findListeningPortsForProcessTrees([rootPid]);
+  return map.get(rootPid);
+}
+
+export async function findPidByListeningPort(port: number): Promise<number | null> {
+  if (!Number.isInteger(port) || port < 80 || port > 65535) {
+    return null;
   }
+
   if (process.platform === 'win32') {
-    return findWindowsTreeListeningPort(rootPid);
+    const script =
+      `Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue | ` +
+      'Select-Object -ExpandProperty OwningProcess -First 1';
+    try {
+      const { stdout } = await execFileAsync(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-Command', script],
+        { timeout: PROBE_TIMEOUT_MS, windowsHide: true },
+      );
+      const pid = Number.parseInt(stdout.trim(), 10);
+      return Number.isInteger(pid) && pid > 0 ? pid : null;
+    } catch {
+      return null;
+    }
   }
-  return findPosixTreeListeningPort(rootPid);
+
+  try {
+    const { stdout } = await execFileAsync(
+      'lsof',
+      ['-t', `-iTCP:${port}`, '-sTCP:LISTEN'],
+      { timeout: PROBE_TIMEOUT_MS },
+    );
+    const first = stdout.split(/\r?\n/)[0]?.trim() ?? '';
+    const pid = Number.parseInt(first, 10);
+    return Number.isInteger(pid) && pid > 0 ? pid : null;
+  } catch {
+    return null;
+  }
 }

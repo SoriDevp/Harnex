@@ -8,6 +8,7 @@ interface ServiceListProps {
   readonly error: string | null;
   readonly onSelect: (serviceId: string) => void;
   readonly onAction: (serviceId: string, action: 'start' | 'stop' | 'restart') => void;
+  readonly onFreePort?: (serviceId: string, port: number) => void;
 }
 
 export function ServiceList({
@@ -18,6 +19,7 @@ export function ServiceList({
   error,
   onSelect,
   onAction,
+  onFreePort,
 }: ServiceListProps) {
   return (
     <aside className="services-pane">
@@ -108,6 +110,19 @@ export function ServiceList({
                 >
                   Restart
                 </button>
+                {service.health === 'port_conflict' &&
+                service.detectedPort !== null &&
+                onFreePort ? (
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    disabled={isBusy}
+                    title={`Detener el proceso que ocupa el puerto :${service.detectedPort}`}
+                    onClick={() => onFreePort(service.id, service.detectedPort!)}
+                  >
+                    Liberar :{service.detectedPort}
+                  </button>
+                ) : null}
               </div>
             </article>
           );
