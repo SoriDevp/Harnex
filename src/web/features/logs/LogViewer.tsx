@@ -31,10 +31,23 @@ export function LogViewer({
   const [viewMode, setViewMode] = useState<'logs' | 'endpoints'>('logs');
   const viewerRef = useRef<HTMLDivElement | null>(null);
 
-  const activeServiceId = selectedServiceId;
+  const activeServices = useMemo(
+    () =>
+      services.filter(
+        (service) =>
+          service.status === 'running' ||
+          service.status === 'starting' ||
+          service.status === 'stopping',
+      ),
+    [services],
+  );
+
+  const activeServiceId = activeServices.some((service) => service.id === selectedServiceId)
+    ? selectedServiceId
+    : (activeServices[0]?.id ?? '');
   const activeService = useMemo(
-    () => services.find((service) => service.id === activeServiceId) ?? null,
-    [services, activeServiceId],
+    () => activeServices.find((service) => service.id === activeServiceId) ?? null,
+    [activeServices, activeServiceId],
   );
   const activeLogs: readonly LogEntry[] = activeServiceId
     ? (logsByService[activeServiceId] ?? [])
@@ -62,10 +75,10 @@ export function LogViewer({
   return (
     <section className="logs-pane">
       <div className="logs-tabs" role="tablist" aria-label="Service logs">
-        {services.length === 0 ? (
-          <span className="logs-tabs-empty">Sin servicios</span>
+        {activeServices.length === 0 ? (
+          <span className="logs-tabs-empty">Sin servicios activos</span>
         ) : (
-          services.map((service) => {
+          activeServices.map((service) => {
             const isActive = service.id === activeServiceId;
             const count = logsByService[service.id]?.length ?? 0;
             return (
@@ -156,7 +169,7 @@ export function LogViewer({
       ) : (
         <div ref={viewerRef} className="logs-viewer" role="tabpanel">
           {!activeServiceId ? (
-            <div className="empty-state">Select a service tab to view its logs.</div>
+            <div className="empty-state">Arranca un servicio para ver sus logs.</div>
           ) : filteredLogs.length === 0 ? (
             <div className="empty-state">No log lines match the current filters.</div>
           ) : (

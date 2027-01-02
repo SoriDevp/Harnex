@@ -7,6 +7,7 @@ import { CliArgsSchema } from '../server/api/schemas.js';
 import { createAppServer } from '../server/api/server.js';
 import { discoverServices } from '../server/discovery/scanner.js';
 import { ProcessManager } from '../server/process/process-manager.js';
+import { RecentWorkspacesStore } from '../server/workspace/recent-store.js';
 
 function printHelp(): void {
   const lines = [
@@ -23,8 +24,14 @@ function printHelp(): void {
   process.stdout.write(`${lines.join('\n')}\n`);
 }
 
-function parseArgs(argv: readonly string[]): { targetDir: string; port: number; openBrowser: boolean } {
+function parseArgs(argv: readonly string[]): {
+  targetDir: string;
+  hasExplicitPath: boolean;
+  port: number;
+  openBrowser: boolean;
+} {
   let targetDir = process.cwd();
+  let hasExplicitPath = false;
   let port = 4321;
   let openBrowser = true;
 
@@ -58,9 +65,10 @@ function parseArgs(argv: readonly string[]): { targetDir: string; port: number; 
       throw new Error(`Unknown option: ${token}`);
     }
     targetDir = path.resolve(token);
+    hasExplicitPath = true;
   }
 
-  return CliArgsSchema.parse({ targetDir, port, openBrowser });
+  return { ...CliArgsSchema.parse({ targetDir, port, openBrowser }), hasExplicitPath };
 }
 
 function openInBrowser(url: string): void {
@@ -79,8 +87,12 @@ async function main(): Promise<void> {
     throw new Error(`Directory not found: ${args.targetDir}`);
   }
 
-  const services = await discoverServices(args.targetDir);
+  const services = args.hasExplicitPath ? await discoverServices(args.targetDir) : [];
   const manager = new ProcessManager(services);
+  const recentStore = new RecentWorkspacesStore();
+  if (args.hasExplicitPath) {
+    await recentStore.record(args.targetDir);
+  }
 
   const currentFile = fileURLToPath(import.meta.url);
   const webRootDir = path.resolve(path.dirname(currentFile), '..', 'web');
@@ -91,6 +103,8 @@ async function main(): Promise<void> {
     webRootDir,
     host: '127.0.0.1',
     port: args.port,
+    recentStore,
+    startOnWelcome: !args.hasExplicitPath,
   });
 
   process.stdout.write(`harnex listening at ${app.url}\n`);

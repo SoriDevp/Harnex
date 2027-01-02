@@ -1,17 +1,46 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { LogViewer } from './features/logs/LogViewer';
 import { useLogStream } from './features/logs/useLogStream';
 import { ServiceList } from './features/services/ServiceList';
 import { useServices } from './features/services/useServices';
 import { FolderPickerDialog } from './features/workspace/FolderPickerDialog';
-import { closeWorkspaceTab, fetchWorkspaces, openWorkspaceTab } from './shared/api';
-import type { WorkspacePayload, WorkspaceTabSummary } from './shared/types';
+import { WelcomeView } from './features/workspace/WelcomeView';
+import {
+  closeWorkspaceTab,
+  fetchRecentWorkspaces,
+  fetchWorkspaces,
+  openWorkspaceTab,
+  removeRecentWorkspace,
+} from './shared/api';
+import type {
+  RecentWorkspaceEntry,
+  WorkspacePayload,
+  WorkspaceTabSummary,
+} from './shared/types';
 
 export function App() {
   const [workspaces, setWorkspaces] = useState<readonly WorkspaceTabSummary[]>([]);
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>('');
   const [selectedServiceId, setSelectedServiceId] = useState<string>('');
   const [pickerMode, setPickerMode] = useState<'replace' | 'new-tab' | null>(null);
+  const [welcomeActive, setWelcomeActive] = useState<boolean>(false);
+  const [recents, setRecents] = useState<RecentWorkspaceEntry[]>([]);
+  const [recentsLoading, setRecentsLoading] = useState<boolean>(false);
+  const [recentsError, setRecentsError] = useState<string | null>(null);
+  const initializedRef = useRef<boolean>(false);
+
+  const loadRecents = useCallback(async () => {
+    setRecentsLoading(true);
+    setRecentsError(null);
+    try {
+      const items = await fetchRecentWorkspaces();
+      setRecents(items);
+    } catch (err) {
+      setRecentsError(err instanceof Error ? err.message : 'No se pudieron leer los recientes');
+    } finally {
+      setRecentsLoading(false);
+    }
+  }, []);
 
   const loadWorkspaceTabs = useCallback(async () => {
     try {
@@ -22,10 +51,17 @@ export function App() {
           ? prev
           : payload.activeWorkspaceId,
       );
+      if (!initializedRef.current) {
+        initializedRef.current = true;
+        if (payload.startOnWelcome) {
+          setWelcomeActive(true);
+          void loadRecents();
+        }
+      }
     } catch {
       // Ignore transient poll error; useServices surfaces API issues.
     }
-  }, []);
+  }, [loadRecents]);
 
   useEffect(() => {
     void loadWorkspaceTabs();
@@ -62,35 +98,74 @@ export function App() {
     onWorkspaceChange: handleWorkspaceChange,
   });
 
-  const activeServiceId =
-    services.some((service) => service.id === selectedServiceId)
-      ? selectedServiceId
-      : (services[0]?.id ?? '');
+  const activeRunningServices = services.filter(
+    (service) =>
+      service.status === 'running' ||
+      service.status === 'starting' ||
+      service.status === 'stopping',
+  );
+  const activeServiceId = activeRunningServices.some((service) => service.id === selectedServiceId)
+    ? selectedServiceId
+    : (activeRunningServices[0]?.id ?? '');
 
   const runningCount = services.filter(
     (service) => service.status === 'running' || service.status === 'starting',
   ).length;
 
-  const handleSelectWorkspace = async (targetPath: string) => {
-    if (pickerMode === 'new-tab') {
+  const openPathInTab = async (targetPath: string, mode: 'replace' | 'new-tab') => {
+    if (mode === 'new-tab') {
       const opened = await openWorkspaceTab(targetPath);
       setWorkspaces(opened.workspaces);
       setActiveWorkspaceId(opened.workspace.id);
       setSelectedServiceId('');
+      setWelcomeActive(false);
       applyWorkspace({
         workspaceId: opened.workspace.id,
         workspaceDir: opened.workspace.workspaceDir,
         services: opened.workspace.services,
       });
+      void loadRecents();
       return;
     }
     await switchWorkspace(targetPath);
     setSelectedServiceId('');
+    setWelcomeActive(false);
     clearLogs();
     void loadWorkspaceTabs();
+    void loadRecents();
+  };
+
+  const handleSelectWorkspace = async (targetPath: string) => {
+    await openPathInTab(targetPath, pickerMode ?? 'new-tab');
+  };
+
+  const handleOpenWelcome = () => {
+    setWelcomeActive(true);
+    void loadRecents();
+  };
+
+  const handleOpenRecent = async (targetPath: string) => {
+    setRecentsError(null);
+    try {
+      const isInitialEmptyPlaceholder =
+        workspaces.length === 1 && workspaces[0]?.serviceCount === 0 && welcomeActive;
+      await openPathInTab(targetPath, isInitialEmptyPlaceholder ? 'replace' : 'new-tab');
+    } catch (err) {
+      setRecentsError(err instanceof Error ? err.message : 'No se pudo abrir la carpeta');
+    }
+  };
+
+  const handleRemoveRecent = async (targetPath: string) => {
+    try {
+      const updated = await removeRecentWorkspace(targetPath);
+      setRecents(updated);
+    } catch (err) {
+      setRecentsError(err instanceof Error ? err.message : 'No se pudo quitar de recientes');
+    }
   };
 
   const handleSwitchTab = (workspaceId: string) => {
+    setWelcomeActive(false);
     if (workspaceId === activeWorkspaceId) {
       return;
     }
@@ -127,7 +202,7 @@ export function App() {
 
           <div className="workspace-tabs-list">
             {workspaces.map((ws) => {
-              const isActive = ws.id === activeWorkspaceId;
+              const isActive = !welcomeActive && ws.id === activeWorkspaceId;
               return (
                 <div
                   key={ws.id}
@@ -162,10 +237,10 @@ export function App() {
             })}
             <button
               type="button"
-              className="workspace-tab-add"
-              title="Abrir carpeta en nueva pestaña"
-              aria-label="Abrir carpeta en nueva pestaña"
-              onClick={() => setPickerMode('new-tab')}
+              className={`workspace-tab-add${welcomeActive ? ' active' : ''}`}
+              title="Inicio y recientes"
+              aria-label="Abrir inicio y recientes"
+              onClick={handleOpenWelcome}
             >
               +
             </button>
@@ -176,44 +251,61 @@ export function App() {
           </span>
         </div>
 
-        <header className="topbar">
-          <div className="topbar-brand">
-            <button
-              type="button"
-              className="workspace-picker-btn"
-              title={workspaceDir ? `Cambiar carpeta (${workspaceDir})` : 'Seleccionar carpeta'}
-              onClick={() => setPickerMode('replace')}
-            >
-              <span className="workspace-path">
-                {workspaceDir || 'Loading workspace...'}
-              </span>
-              <span className="workspace-picker-label">Cambiar</span>
-            </button>
-          </div>
-        </header>
+        {!welcomeActive ? (
+          <header className="topbar">
+            <div className="topbar-brand">
+              <button
+                type="button"
+                className="workspace-picker-btn"
+                title={workspaceDir ? `Cambiar carpeta (${workspaceDir})` : 'Seleccionar carpeta'}
+                onClick={() => setPickerMode('replace')}
+              >
+                <span className="workspace-path">
+                  {workspaceDir || 'Loading workspace...'}
+                </span>
+                <span className="workspace-picker-label">Cambiar</span>
+              </button>
+            </div>
+          </header>
+        ) : null}
       </div>
 
-      <main className="workspace-grid">
-        <ServiceList
-          services={services}
-          selectedServiceId={activeServiceId}
-          pendingIds={pendingIds}
-          loading={loading}
-          error={error}
-          onSelect={setSelectedServiceId}
-          onAction={(id, action) => {
-            void trigger(id, action);
+      {welcomeActive ? (
+        <WelcomeView
+          recents={recents}
+          loading={recentsLoading}
+          error={recentsError}
+          onOpenFolderPicker={() => {
+            const isInitialEmptyPlaceholder =
+              workspaces.length === 1 && workspaces[0]?.serviceCount === 0;
+            setPickerMode(isInitialEmptyPlaceholder ? 'replace' : 'new-tab');
           }}
+          onOpenRecent={(targetPath) => void handleOpenRecent(targetPath)}
+          onRemoveRecent={(targetPath) => void handleRemoveRecent(targetPath)}
         />
-        <LogViewer
-          workspaceId={activeWorkspaceId || undefined}
-          logsByService={logsByService}
-          services={services}
-          selectedServiceId={activeServiceId}
-          onSelectService={setSelectedServiceId}
-          onClear={clearLogs}
-        />
-      </main>
+      ) : (
+        <main className="workspace-grid">
+          <ServiceList
+            services={services}
+            selectedServiceId={activeServiceId}
+            pendingIds={pendingIds}
+            loading={loading}
+            error={error}
+            onSelect={setSelectedServiceId}
+            onAction={(id, action) => {
+              void trigger(id, action);
+            }}
+          />
+          <LogViewer
+            workspaceId={activeWorkspaceId || undefined}
+            logsByService={logsByService}
+            services={services}
+            selectedServiceId={activeServiceId}
+            onSelectService={setSelectedServiceId}
+            onClear={clearLogs}
+          />
+        </main>
+      )}
 
       <FolderPickerDialog
         open={pickerMode !== null}

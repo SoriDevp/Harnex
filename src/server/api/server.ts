@@ -5,6 +5,7 @@ import type { LogEntry, ServiceDefinition, ServiceSnapshot } from '../core/types
 import { discoverServices } from '../discovery/scanner.js';
 import { ProcessManager } from '../process/process-manager.js';
 import { listDirectory, validateWorkspaceDir } from '../workspace/fs-browser.js';
+import { RecentWorkspacesStore } from '../workspace/recent-store.js';
 import {
   discoverOpenApiSpec,
   extractEndpointsFromLogs,
@@ -28,6 +29,8 @@ export interface ServerOptions {
   readonly port?: number;
   readonly healthIntervalMs?: number;
   readonly discover?: (dir: string) => Promise<ServiceDefinition[]>;
+  readonly recentStore?: RecentWorkspacesStore;
+  readonly startOnWelcome?: boolean;
 }
 
 export interface RunningServer {
@@ -182,6 +185,8 @@ export async function createAppServer(options: ServerOptions): Promise<RunningSe
   const healthIntervalMs = options.healthIntervalMs ?? 3000;
   const { webRootDir } = options;
   const discover = options.discover ?? discoverServices;
+  const recentStore = options.recentStore ?? new RecentWorkspacesStore();
+  const startOnWelcome = options.startOnWelcome ?? false;
 
   let nextWorkspaceSeq = 1;
   const initialId = `ws-${nextWorkspaceSeq++}`;
@@ -212,6 +217,7 @@ export async function createAppServer(options: ServerOptions): Promise<RunningSe
 
   const listWorkspacesPayload = () => ({
     activeWorkspaceId,
+    startOnWelcome,
     workspaces: Array.from(workspaces.values(), summarizeWorkspace),
   });
 
@@ -254,6 +260,23 @@ export async function createAppServer(options: ServerOptions): Promise<RunningSe
         return;
       }
 
+      if (method === 'GET' && pathname === '/api/workspaces/recent') {
+        const recents = await recentStore.list({ filterExisting: true });
+        sendJson(res, 200, { recents });
+        return;
+      }
+
+      if (method === 'DELETE' && pathname === '/api/workspaces/recent') {
+        const rawPath = parsedUrl.searchParams.get('path');
+        if (!rawPath || rawPath.trim().length === 0) {
+          sendJson(res, 400, { error: 'Missing path query parameter' });
+          return;
+        }
+        const recents = await recentStore.remove(rawPath);
+        sendJson(res, 200, { recents });
+        return;
+      }
+
       if (method === 'GET' && pathname === '/api/workspaces') {
         sendJson(res, 200, listWorkspacesPayload());
         return;
@@ -283,6 +306,7 @@ export async function createAppServer(options: ServerOptions): Promise<RunningSe
         );
         if (existing) {
           activeWorkspaceId = existing.id;
+          await recentStore.record(existing.workspaceDir);
           sendJson(res, 200, {
             workspace: {
               id: existing.id,
@@ -306,6 +330,7 @@ export async function createAppServer(options: ServerOptions): Promise<RunningSe
         };
         workspaces.set(id, entry);
         activeWorkspaceId = id;
+        await recentStore.record(nextDir);
         sendJson(res, 201, {
           workspace: {
             id: entry.id,
@@ -408,6 +433,7 @@ export async function createAppServer(options: ServerOptions): Promise<RunningSe
         ws.workspaceDir = nextDir;
         ws.name = path.basename(nextDir) || nextDir;
         activeWorkspaceId = ws.id;
+        await recentStore.record(nextDir);
         broadcastWorkspace(ws.id, ws.workspaceDir, services);
         sendJson(res, 200, { workspaceId: ws.id, workspaceDir: ws.workspaceDir, services });
         return;
